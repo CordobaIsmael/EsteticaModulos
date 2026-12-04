@@ -39,11 +39,14 @@ export async function getEnabledModulesForTenant(tenantId: string): Promise<{
 }
 
 export async function getNavigationModulesForTenant(
-  tenantId: string
+  tenantId: string,
+  role?: "OWNER" | "RECEPTIONIST" | "PROFESSIONAL"
 ): Promise<ModuleDefinition[]> {
   const { effectiveEnabled } = await getEnabledModulesForTenant(tenantId);
-  return getAllModuleDefinitions().filter((mod) =>
-    effectiveEnabled.has(mod.key)
+  return getAllModuleDefinitions().filter(
+    (mod) =>
+      effectiveEnabled.has(mod.key) &&
+      (!role || mod.allowedRoles.includes(role))
   );
 }
 

@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type {
   StorageProvider,
@@ -27,9 +27,9 @@ export class LocalStorageProvider implements StorageProvider {
     signingSecret?: string;
     appUrl?: string;
   }) {
-    this.baseDir = path.resolve(
-      options?.baseDir ?? process.env.STORAGE_LOCAL_DIR ?? ".local-storage"
-    );
+    const configuredDir =
+      options?.baseDir ?? process.env.STORAGE_LOCAL_DIR ?? ".local-storage";
+    this.baseDir = path.resolve(/*turbopackIgnore: true*/ configuredDir);
     this.signingSecret =
       options?.signingSecret ??
       process.env.STORAGE_SIGNING_SECRET ??
@@ -69,12 +69,21 @@ export class LocalStorageProvider implements StorageProvider {
     };
   }
 
+  async read(key: string): Promise<Buffer> {
+    const fullPath = this.resolveSafePath(key);
+    return readFile(fullPath);
+  }
+
   async delete(key: string): Promise<void> {
     const fullPath = this.resolveSafePath(key);
     await rm(fullPath, { force: true });
   }
 
-  async getSignedUrl(key: string, expiresInSeconds: number): Promise<string> {
+  async getSignedUrl(
+    key: string,
+    expiresInSeconds: number,
+    options?: { tenantSlug?: string }
+  ): Promise<string> {
     if (
       !Number.isInteger(expiresInSeconds) ||
       expiresInSeconds <= 0 ||
@@ -89,7 +98,11 @@ export class LocalStorageProvider implements StorageProvider {
     const expiresAtUnix = Math.floor(Date.now() / 1000) + expiresInSeconds;
     const signature = this.computeSignature(cleanKey, expiresAtUnix);
 
-    const url = new URL("/api/storage/signed", this.appUrl);
+    const routePath = options?.tenantSlug
+      ? `/api/t/${options.tenantSlug}/storage/signed`
+      : "/api/storage/signed";
+
+    const url = new URL(routePath, this.appUrl);
     url.searchParams.set("key", cleanKey);
     url.searchParams.set("exp", String(expiresAtUnix));
     url.searchParams.set("sig", signature);

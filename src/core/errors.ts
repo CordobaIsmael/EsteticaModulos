@@ -69,3 +69,26 @@ export class ModuleDependencyError extends AppError {
     this.blockingModules = blockingModules;
   }
 }
+
+export class ValidationError extends AppError {
+  constructor(message: string) {
+    super(message, 400, "VALIDATION_ERROR");
+  }
+}
+
+export interface ConflictDetail {
+  resourceType: "PROFESSIONAL" | "ROOM" | "EQUIPMENT" | "CLIENT";
+  resourceId: string;
+  resourceName: string;
+  conflictStart: string;
+  conflictEnd: string;
+}
+
+export class ResourceConflictError extends AppError {
+  public readonly conflict: ConflictDetail;
+
+  constructor(message: string, conflict: ConflictDetail) {
+    super(message, 409, "RESOURCE_CONFLICT");
+    this.conflict = conflict;
+  }
+}

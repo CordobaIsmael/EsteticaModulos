@@ -7,6 +7,10 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// ============================================================================
+// CORE ENUMS & MODELS (Fase 0)
+// ============================================================================
+
 enum Role {
   OWNER
   RECEPTIONIST
@@ -35,9 +39,25 @@ model Tenant {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  memberships TenantMembership[]
-  modules     TenantModule[]
-  auditLogs   AuditLog[]
+  memberships               TenantMembership[]
+  modules                   TenantModule[]
+  auditLogs                 AuditLog[]
+  professionals             Professional[]
+  professionalSchedules     ProfessionalSchedule[]
+  professionalDateOverrides ProfessionalDateOverride[]
+  rooms                     Room[]
+  equipments                Equipment[]
+  equipmentDateOverrides    EquipmentDateOverride[]
+  services                  Service[]
+  serviceProfessionals      ServiceProfessional[]
+  serviceRooms              ServiceRoom[]
+  serviceEquipments         ServiceEquipment[]
+  clients                   Client[]
+  agendaPolicy              TenantAgendaPolicy?
+  appointments              Appointment[]
+  appointmentItems          AppointmentItem[]
+  appointmentItemEquipments AppointmentItemEquipment[]
+  waitlistEntries           WaitlistEntry[]
 }
 
 model User {
@@ -50,9 +70,10 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  memberships TenantMembership[]
-  sessions    Session[]
-  auditLogs   AuditLog[]
+  memberships   TenantMembership[]
+  sessions      Session[]
+  auditLogs     AuditLog[]
+  professionals Professional[]
 }
 
 model Session {
@@ -114,4 +135,376 @@ model AuditLog {
 
   @@index([tenantId, createdAt])
   @@index([entity, entityId])
+}
+
+// ============================================================================
+// FASE 1A: CATALOG
+// ============================================================================
+
+enum ProfessionalType {
+  STAFF
+  EXTERNAL
+}
+
+enum EquipmentOwnershipType {
+  OWNED
+  RENTED_EVENT
+}
+
+enum DepositType {
+  NONE
+  FIXED
+  PERCENTAGE
+}
+
+model Professional {
+  id        String           @id @default(cuid())
+  tenantId  String
+  userId    String?
+  name      String
+  phone     String?
+  colorHex  String           @default("#1F5F5B")
+  type      ProfessionalType @default(STAFF)
+  isActive  Boolean          @default(true)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  tenant           Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user             User?                      @relation(fields: [userId], references: [id], onDelete: SetNull)
+  schedules        ProfessionalSchedule[]
+  dateOverrides    ProfessionalDateOverride[]
+  services         ServiceProfessional[]
+  appointmentItems AppointmentItem[]
+  waitlistEntries  WaitlistEntry[]
+
+  @@unique([tenantId, userId])
+  @@index([tenantId, isActive])
+}
+
+model ProfessionalSchedule {
+  id             String @id @default(cuid())
+  tenantId       String
+  professionalId String
+  dayOfWeek      Int // 0 = Domingo ... 6 = Sábado
+  startTime      String // "HH:mm"
+  endTime        String // "HH:mm"
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  professional Professional @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, professionalId, dayOfWeek])
+}
+
+model ProfessionalDateOverride {
+  id             String   @id @default(cuid())
+  tenantId       String
+  professionalId String
+  date           DateTime @db.Date
+  isAvailable    Boolean
+  startTime      String? // "HH:mm" (null cuando bloquea el día completo)
+  endTime        String? // "HH:mm"
+  reason         String?
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  professional Professional @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, professionalId, date])
+}
+
+model Room {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  category  String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  services         ServiceRoom[]
+  appointmentItems AppointmentItem[]
+
+  @@index([tenantId, isActive])
+}
+
+model Equipment {
+  id            String                 @id @default(cuid())
+  tenantId      String
+  name          String
+  ownershipType EquipmentOwnershipType @default(OWNED)
+  isActive      Boolean                @default(true)
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+
+  tenant           Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  dateOverrides    EquipmentDateOverride[]
+  services         ServiceEquipment[]
+  appointmentItems AppointmentItemEquipment[]
+
+  @@index([tenantId, isActive])
+}
+
+model EquipmentDateOverride {
+  id          String   @id @default(cuid())
+  tenantId    String
+  equipmentId String
+  date        DateTime @db.Date
+  isAvailable Boolean
+  startTime   String?
+  endTime     String?
+  reason      String?
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  equipment Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, equipmentId, date])
+}
+
+model Service {
+  id                    String      @id @default(cuid())
+  tenantId              String
+  name                  String
+  category              String
+  durationMin           Int
+  bufferAfterMin        Int         @default(0)
+  priceCents            BigInt
+  depositType           DepositType @default(NONE)
+  depositFixedCents     BigInt?
+  depositPercent        Int?
+  recommendedReturnDays Int?
+  requiresConsent       Boolean     @default(false)
+  isActive              Boolean     @default(true)
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  tenant           Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  professionals    ServiceProfessional[]
+  rooms            ServiceRoom[]
+  equipments       ServiceEquipment[]
+  appointmentItems AppointmentItem[]
+  waitlistEntries  WaitlistEntry[]
+
+  @@index([tenantId, isActive])
+  @@index([tenantId, category])
+}
+
+model ServiceProfessional {
+  tenantId       String
+  serviceId      String
+  professionalId String
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  service      Service      @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  professional Professional @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  @@id([serviceId, professionalId])
+  @@index([tenantId, professionalId])
+}
+
+model ServiceRoom {
+  tenantId  String
+  serviceId String
+  roomId    String
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  room    Room    @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@id([serviceId, roomId])
+  @@index([tenantId, roomId])
+}
+
+model ServiceEquipment {
+  tenantId    String
+  serviceId   String
+  equipmentId String
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  service   Service   @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  equipment Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+
+  @@id([serviceId, equipmentId])
+  @@index([tenantId, equipmentId])
+}
+
+// ============================================================================
+// FASE 1A: CLIENTS (BASE)
+// ============================================================================
+
+model Client {
+  id        String    @id @default(cuid())
+  tenantId  String
+  firstName String
+  lastName  String
+  phone     String
+  email     String?
+  birthDate DateTime? @db.Date
+  notes     String?
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointments    Appointment[]
+  waitlistEntries WaitlistEntry[]
+
+  @@index([tenantId, phone])
+  @@index([tenantId, lastName, firstName])
+  @@index([tenantId, isActive])
+}
+
+// ============================================================================
+// FASE 1A: AGENDA (VISITAS ENCADENADAS + POLÍTICAS + LISTA DE ESPERA)
+// ============================================================================
+
+enum AppointmentStatus {
+  PENDING_DEPOSIT
+  CONFIRMED
+  ARRIVED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED_IN_TIME
+  CANCELLED_LATE
+  NO_SHOW
+}
+
+enum DepositStatus {
+  NOT_REQUIRED
+  PENDING
+  PAID
+  APPLIED
+  TRANSFERRED
+  FORFEITED
+  CONVERTED_TO_CREDIT
+}
+
+enum AppointmentItemStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum WaitlistTimeSlot {
+  ANY
+  MORNING
+  AFTERNOON
+  EVENING
+}
+
+enum WaitlistStatus {
+  WAITING
+  NOTIFIED
+  BOOKED
+  EXPIRED
+}
+
+model TenantAgendaPolicy {
+  id                                String   @id @default(cuid())
+  tenantId                          String   @unique
+  depositHoldHours                  Int      @default(24)
+  cancelWindowHours                 Int      @default(24)
+  maxReschedulesWithDeposit         Int      @default(1)
+  rescheduleValidityDays            Int      @default(30)
+  hideClientContactForProfessionals Boolean  @default(true)
+  whatsappReminderTemplate          String   @default("Hola {{clienta}}! Te recordamos tu turno el {{fecha}} a las {{hora}} para: {{servicios}}. {{sena}} {{politica}}")
+  createdAt                         DateTime @default(now())
+  updatedAt                         DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+model Appointment {
+  id                   String            @id @default(cuid())
+  tenantId             String
+  clientId             String
+  startsAt             DateTime
+  endsAt               DateTime
+  status               AppointmentStatus @default(CONFIRMED)
+  expectedDepositCents BigInt            @default(0)
+  paidDepositCents     BigInt            @default(0)
+  depositStatus        DepositStatus     @default(NOT_REQUIRED)
+  depositExpiresAt     DateTime?
+  depositPaymentMethod String?
+  depositReference     String?
+  depositProofKey      String?
+  rescheduleCount      Int               @default(0)
+  originalStartsAt     DateTime?
+  reminderSentAt       DateTime?
+  notes                String?
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  tenant Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client Client            @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  items  AppointmentItem[]
+
+  @@index([tenantId, startsAt])
+  @@index([tenantId, clientId, startsAt])
+  @@index([tenantId, status])
+}
+
+model AppointmentItem {
+  id             String                @id @default(cuid())
+  tenantId       String
+  appointmentId  String
+  sortOrder      Int
+  serviceId      String
+  professionalId String
+  roomId         String?
+  startAt        DateTime
+  endAt          DateTime
+  bufferAfterMin Int                   @default(0)
+  itemStatus     AppointmentItemStatus @default(PENDING)
+  listPriceCents BigInt
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  tenant       Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointment  Appointment                @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  service      Service                    @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  professional Professional               @relation(fields: [professionalId], references: [id], onDelete: Restrict)
+  room         Room?                      @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  equipments   AppointmentItemEquipment[]
+
+  @@index([tenantId, appointmentId])
+  @@index([tenantId, startAt, endAt])
+  @@index([tenantId, professionalId, startAt])
+  @@index([tenantId, roomId, startAt])
+}
+
+model AppointmentItemEquipment {
+  tenantId          String
+  appointmentItemId String
+  equipmentId       String
+
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointmentItem AppointmentItem @relation(fields: [appointmentItemId], references: [id], onDelete: Cascade)
+  equipment       Equipment       @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+
+  @@id([appointmentItemId, equipmentId])
+  @@index([tenantId, equipmentId])
+}
+
+model WaitlistEntry {
+  id                      String           @id @default(cuid())
+  tenantId                String
+  clientId                String
+  serviceId               String
+  preferredProfessionalId String?
+  preferredDateFrom       DateTime         @db.Date
+  preferredDateTo         DateTime         @db.Date
+  preferredTimeSlot       WaitlistTimeSlot @default(ANY)
+  status                  WaitlistStatus   @default(WAITING)
+  notes                   String?
+  createdAt               DateTime         @default(now())
+  updatedAt               DateTime         @updatedAt
+
+  tenant                Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client                Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  service               Service       @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  preferredProfessional Professional? @relation(fields: [preferredProfessionalId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status, serviceId])
+  @@index([tenantId, preferredDateFrom, preferredDateTo])
 }

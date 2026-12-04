@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { ArrowRight, CheckCircle2, Clock, Coins, Layers } from "lucide-react";
 import { getNavigationModulesForTenant } from "@/core/modules/guards";
 import { MODULE_KEYS } from "@/core/modules/registry";
@@ -26,7 +27,13 @@ export default async function TenantDashboardPage({
 }) {
   const { slug } = await params;
   const access = await requireTenantAccess(slug);
-  const enabledModules = await getNavigationModulesForTenant(access.tenant.id);
+  if (access.role === "PROFESSIONAL") {
+    redirect(`/t/${slug}/mi-agenda`);
+  }
+  const enabledModules = await getNavigationModulesForTenant(
+    access.tenant.id,
+    access.role
+  );
   const nowFormatted = formatDateTimeInTenantTz(
     new Date(),
     access.tenant.timezone

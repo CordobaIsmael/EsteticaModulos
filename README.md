@@ -47,7 +47,10 @@ Plataforma SaaS **multi-tenant y modular** para centros de estética. Cada esté
 | Rol | Email | Contraseña | Acceso inicial |
 | --- | --- | --- | --- |
 | `SUPER_ADMIN` | `admin@esteticamodulos.local` | `SuperAdmin123!` | `/admin` (y Modo Soporte en cualquier `/t/[slug]`) |
-| `OWNER` (Estética Demo) | `duena@esteticademo.local` | `OwnerDemo123!` | `/t/estetica-demo/dashboard` |
+| `OWNER` (también atiende) | `duena@esteticademo.local` | `OwnerDemo123!` | `/t/estetica-demo/dashboard` + `/mi-agenda` |
+| `RECEPTIONIST` | `recepcion@esteticademo.local` | `Recepcion123!` | `/t/estetica-demo/dashboard` (`Catálogo`, `Clientes`, `Agenda`) |
+| `PROFESSIONAL` (Laura) | `laura@esteticademo.local` | `ProDemo123!` | `/t/estetica-demo/mi-agenda` (vista cabina anti-fuga) |
+| `PROFESSIONAL` (Sofi) | `sofi@esteticademo.local` | `ProDemo123!` | `/t/estetica-demo/mi-agenda` (vista cabina anti-fuga) |
 
 ## Scripts de verificación
 

@@ -61,7 +61,7 @@ export default async function SelectTenantPage() {
         {tenants.map((tenant) => (
           <Link
             key={tenant.id}
-            href={`/t/${tenant.slug}/dashboard`}
+            href={`/t/${tenant.slug}/${tenant.role === "PROFESSIONAL" ? "mi-agenda" : "dashboard"}`}
             className="block transition-transform hover:-translate-y-0.5"
           >
             <Card className="hover:border-primary/40">

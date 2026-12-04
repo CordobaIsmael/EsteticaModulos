@@ -6,8 +6,12 @@ import {
   TenantNotFoundError,
   UnauthorizedError,
 } from "@/core/errors";
-import { getNavigationModulesForTenant } from "@/core/modules/guards";
 import {
+  getEnabledModulesForTenant,
+  getNavigationModulesForTenant,
+} from "@/core/modules/guards";
+import {
+  getLinkedProfessionalForUser,
   getUserAccessibleTenants,
   requireTenantAccess,
 } from "@/core/tenant/context";
@@ -43,10 +47,22 @@ export default async function TenantLayout({
     throw error;
   }
 
-  const [modules, accessibleTenants] = await Promise.all([
-    getNavigationModulesForTenant(access.tenant.id),
-    getUserAccessibleTenants(access.user.id),
-  ]);
+  const [modules, enabledStatus, linkedProf, accessibleTenants] =
+    await Promise.all([
+      getNavigationModulesForTenant(access.tenant.id, access.role),
+      getEnabledModulesForTenant(access.tenant.id),
+      getLinkedProfessionalForUser(access.tenant.id, access.user.id),
+      getUserAccessibleTenants(access.user.id),
+    ]);
+
+  const agendaActive = enabledStatus.effectiveEnabled.has("AGENDA");
+  const showMyAgendaLink =
+    agendaActive && (access.role === "PROFESSIONAL" || Boolean(linkedProf));
+
+  // Para PROFESSIONAL ocultamos módulos pendientes de Fase 1B+ del sidebar para dejar
+  // exclusivamente su espacio de cabina limpio.
+  const visibleModules =
+    access.role === "PROFESSIONAL" ? [] : modules;
 
   return (
     <TenantShell
@@ -54,7 +70,8 @@ export default async function TenantLayout({
       user={access.user}
       role={access.role}
       isSupportMode={access.isSupportMode}
-      modules={modules}
+      modules={visibleModules}
+      showMyAgendaLink={showMyAgendaLink}
       accessibleTenants={accessibleTenants}
     >
       {children}

@@ -1,6 +1,13 @@
 import { PrismaClient, type ModuleKey } from "@prisma/client";
 import { hashPassword } from "../src/core/auth/password";
 import { MODULE_KEYS } from "../src/core/modules/registry";
+import {
+  addDaysToDateKey,
+  getDayOfWeekForDateKey,
+  getTenantDateKey,
+  parseDateKeyToUtcMidnight,
+  tenantDateTimeToUtc,
+} from "../src/shared/lib/date";
 
 const prisma = new PrismaClient();
 
@@ -12,6 +19,32 @@ const DEMO_ENABLED_MODULES: ReadonlySet<ModuleKey> = new Set<ModuleKey>([
   "BILLING",
 ]);
 
+const TENANT_TZ = "America/Argentina/Buenos_Aires";
+
+async function ensureDemoUser(params: {
+  email: string;
+  name: string;
+  password: string;
+  isSuperAdmin?: boolean;
+}) {
+  const passwordHash = await hashPassword(params.password);
+  return prisma.user.upsert({
+    where: { email: params.email.trim().toLowerCase() },
+    create: {
+      email: params.email.trim().toLowerCase(),
+      name: params.name,
+      passwordHash,
+      isSuperAdmin: params.isSuperAdmin ?? false,
+      isActive: true,
+    },
+    update: {
+      name: params.name,
+      isSuperAdmin: params.isSuperAdmin ?? false,
+      isActive: true,
+    },
+  });
+}
+
 async function main() {
   if (
     process.env.NODE_ENV === "production" &&
@@ -22,40 +55,11 @@ async function main() {
     );
   }
 
-  const superAdminEmail = (
-    process.env.SEED_SUPER_ADMIN_EMAIL ?? "admin@esteticamodulos.local"
-  )
-    .trim()
-    .toLowerCase();
-  const superAdminPassword =
-    process.env.SEED_SUPER_ADMIN_PASSWORD ?? "SuperAdmin123!";
-  const superAdminName =
-    process.env.SEED_SUPER_ADMIN_NAME ?? "Super Administrador";
-
-  const demoOwnerEmail = (
-    process.env.SEED_DEMO_OWNER_EMAIL ?? "duena@esteticademo.local"
-  )
-    .trim()
-    .toLowerCase();
-  const demoOwnerPassword =
-    process.env.SEED_DEMO_OWNER_PASSWORD ?? "OwnerDemo123!";
-  const demoOwnerName = process.env.SEED_DEMO_OWNER_NAME ?? "Laura Demo";
-
-  const superAdminHash = await hashPassword(superAdminPassword);
-  const superAdmin = await prisma.user.upsert({
-    where: { email: superAdminEmail },
-    create: {
-      email: superAdminEmail,
-      name: superAdminName,
-      passwordHash: superAdminHash,
-      isSuperAdmin: true,
-      isActive: true,
-    },
-    update: {
-      name: superAdminName,
-      isSuperAdmin: true,
-      isActive: true,
-    },
+  const superAdmin = await ensureDemoUser({
+    email: process.env.SEED_SUPER_ADMIN_EMAIL ?? "admin@esteticamodulos.local",
+    name: process.env.SEED_SUPER_ADMIN_NAME ?? "Super Administrador",
+    password: process.env.SEED_SUPER_ADMIN_PASSWORD ?? "SuperAdmin123!",
+    isSuperAdmin: true,
   });
 
   const demoTenant = await prisma.tenant.upsert({
@@ -63,77 +67,607 @@ async function main() {
     create: {
       name: "Estética Demo",
       slug: "estetica-demo",
-      timezone: "America/Argentina/Buenos_Aires",
+      timezone: TENANT_TZ,
       currency: "ARS",
       isActive: true,
     },
     update: {
       name: "Estética Demo",
-      timezone: "America/Argentina/Buenos_Aires",
+      timezone: TENANT_TZ,
       currency: "ARS",
       isActive: true,
     },
   });
 
-  const demoOwnerHash = await hashPassword(demoOwnerPassword);
-  const demoOwner = await prisma.user.upsert({
-    where: { email: demoOwnerEmail },
-    create: {
-      email: demoOwnerEmail,
-      name: demoOwnerName,
-      passwordHash: demoOwnerHash,
-      isSuperAdmin: false,
-      isActive: true,
-    },
-    update: {
-      name: demoOwnerName,
-      isActive: true,
-    },
+  // Usuarios del escenario real (separados: OWNER que atiende, RECEPTIONIST, 2 STAFF PROFESSIONAL)
+  const demoOwner = await ensureDemoUser({
+    email: process.env.SEED_DEMO_OWNER_EMAIL ?? "duena@esteticademo.local",
+    name: process.env.SEED_DEMO_OWNER_NAME ?? "Valeria Dueña",
+    password: process.env.SEED_DEMO_OWNER_PASSWORD ?? "OwnerDemo123!",
   });
 
-  await prisma.tenantMembership.upsert({
-    where: {
-      tenantId_userId: {
-        tenantId: demoTenant.id,
-        userId: demoOwner.id,
-      },
-    },
-    create: {
-      tenantId: demoTenant.id,
-      userId: demoOwner.id,
-      role: "OWNER",
-      isActive: true,
-    },
-    update: {
-      role: "OWNER",
-      isActive: true,
-    },
+  const receptionist = await ensureDemoUser({
+    email: "recepcion@esteticademo.local",
+    name: "Micaela Recepción",
+    password: "Recepcion123!",
   });
 
-  for (const moduleKey of MODULE_KEYS) {
-    const enabled = DEMO_ENABLED_MODULES.has(moduleKey);
-    await prisma.tenantModule.upsert({
+  const lauraUser = await ensureDemoUser({
+    email: "laura@esteticademo.local",
+    name: "Laura Cosmiatra",
+    password: "ProDemo123!",
+  });
+
+  const sofiUser = await ensureDemoUser({
+    email: "sofi@esteticademo.local",
+    name: "Sofi Lashista",
+    password: "ProDemo123!",
+  });
+
+  const memberships: Array<{
+    userId: string;
+    role: "OWNER" | "RECEPTIONIST" | "PROFESSIONAL";
+  }> = [
+    { userId: demoOwner.id, role: "OWNER" },
+    { userId: receptionist.id, role: "RECEPTIONIST" },
+    { userId: lauraUser.id, role: "PROFESSIONAL" },
+    { userId: sofiUser.id, role: "PROFESSIONAL" },
+  ];
+
+  for (const m of memberships) {
+    await prisma.tenantMembership.upsert({
       where: {
-        tenantId_moduleKey: {
-          tenantId: demoTenant.id,
-          moduleKey,
-        },
+        tenantId_userId: { tenantId: demoTenant.id, userId: m.userId },
       },
       create: {
         tenantId: demoTenant.id,
-        moduleKey,
-        enabled,
+        userId: m.userId,
+        role: m.role,
+        isActive: true,
       },
       update: {
-        enabled,
+        role: m.role,
+        isActive: true,
       },
     });
   }
 
+  // Módulos del tenant
+  for (const moduleKey of MODULE_KEYS) {
+    const enabled = DEMO_ENABLED_MODULES.has(moduleKey);
+    await prisma.tenantModule.upsert({
+      where: {
+        tenantId_moduleKey: { tenantId: demoTenant.id, moduleKey },
+      },
+      create: { tenantId: demoTenant.id, moduleKey, enabled },
+      update: { enabled },
+    });
+  }
+
+  // Política de Agenda
+  await prisma.tenantAgendaPolicy.upsert({
+    where: { tenantId: demoTenant.id },
+    create: {
+      tenantId: demoTenant.id,
+      depositHoldHours: 24,
+      cancelWindowHours: 24,
+      maxReschedulesWithDeposit: 1,
+      rescheduleValidityDays: 30,
+      hideClientContactForProfessionals: true,
+    },
+    update: {},
+  });
+
+  // Profesionales (IDs deterministas por tenant para 100% idempotencia)
+  const profOwner = await prisma.professional.upsert({
+    where: { id: `seed_prof_owner_${demoTenant.id}` },
+    create: {
+      id: `seed_prof_owner_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      userId: demoOwner.id,
+      name: "Valeria Dueña",
+      phone: "+54 9 11 5555-0001",
+      colorHex: "#1F5F5B",
+      type: "STAFF",
+      isActive: true,
+    },
+    update: {
+      userId: demoOwner.id,
+      name: "Valeria Dueña",
+      isActive: true,
+    },
+  });
+
+  const profLaura = await prisma.professional.upsert({
+    where: { id: `seed_prof_laura_${demoTenant.id}` },
+    create: {
+      id: `seed_prof_laura_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      userId: lauraUser.id,
+      name: "Laura",
+      phone: "+54 9 11 5555-0002",
+      colorHex: "#2B6CB0",
+      type: "STAFF",
+      isActive: true,
+    },
+    update: {
+      userId: lauraUser.id,
+      name: "Laura",
+      isActive: true,
+    },
+  });
+
+  const profSofi = await prisma.professional.upsert({
+    where: { id: `seed_prof_sofi_${demoTenant.id}` },
+    create: {
+      id: `seed_prof_sofi_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      userId: sofiUser.id,
+      name: "Sofi",
+      phone: "+54 9 11 5555-0003",
+      colorHex: "#B7791F",
+      type: "STAFF",
+      isActive: true,
+    },
+    update: {
+      userId: sofiUser.id,
+      name: "Sofi",
+      isActive: true,
+    },
+  });
+
+  const profLaserExternal = await prisma.professional.upsert({
+    where: { id: `seed_prof_laser_${demoTenant.id}` },
+    create: {
+      id: `seed_prof_laser_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      userId: null,
+      name: "Dra. Camila (Láser Externa)",
+      phone: "+54 9 11 5555-0004",
+      colorHex: "#9B2C2C",
+      type: "EXTERNAL",
+      isActive: true,
+    },
+    update: {
+      name: "Dra. Camila (Láser Externa)",
+      type: "EXTERNAL",
+      isActive: true,
+    },
+  });
+
+  // Horarios semanales (Lunes a Sábado con horario cortado 09:00-13:00 y 14:00-20:00)
+  for (const prof of [profOwner, profLaura, profSofi]) {
+    const existingCount = await prisma.professionalSchedule.count({
+      where: { tenantId: demoTenant.id, professionalId: prof.id },
+    });
+    if (existingCount === 0) {
+      const slots = [];
+      for (let dow = 1; dow <= 6; dow++) {
+        slots.push(
+          {
+            tenantId: demoTenant.id,
+            professionalId: prof.id,
+            dayOfWeek: dow,
+            startTime: "09:00",
+            endTime: "13:00",
+          },
+          {
+            tenantId: demoTenant.id,
+            professionalId: prof.id,
+            dayOfWeek: dow,
+            startTime: "14:00",
+            endTime: "20:00",
+          }
+        );
+      }
+      await prisma.professionalSchedule.createMany({ data: slots });
+    }
+  }
+
+  // Fecha de jornada láser: hoy + 5 días (evitando domingo)
+  const todayKey = getTenantDateKey(new Date(), TENANT_TZ);
+  let laserDateKey = addDaysToDateKey(todayKey, 5);
+  if (getDayOfWeekForDateKey(laserDateKey) === 0) {
+    laserDateKey = addDaysToDateKey(laserDateKey, 1);
+  }
+  const laserDateUtc = parseDateKeyToUtcMidnight(laserDateKey);
+
+  const existingLaserProfOv = await prisma.professionalDateOverride.findFirst({
+    where: {
+      tenantId: demoTenant.id,
+      professionalId: profLaserExternal.id,
+      reason: "Jornada Depilación Láser",
+    },
+  });
+  if (!existingLaserProfOv) {
+    await prisma.professionalDateOverride.create({
+      data: {
+        tenantId: demoTenant.id,
+        professionalId: profLaserExternal.id,
+        date: laserDateUtc,
+        isAvailable: true,
+        startTime: "09:00",
+        endTime: "19:00",
+        reason: "Jornada Depilación Láser",
+      },
+    });
+  }
+
+  // 3 Cabinas
+  const room1 = await prisma.room.upsert({
+    where: { id: `seed_room_1_${demoTenant.id}` },
+    create: {
+      id: `seed_room_1_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Cabina 1 (Facial/Corporal)",
+      category: "FACIAL_CORPORAL",
+      isActive: true,
+    },
+    update: { name: "Cabina 1 (Facial/Corporal)", isActive: true },
+  });
+
+  const room2 = await prisma.room.upsert({
+    where: { id: `seed_room_2_${demoTenant.id}` },
+    create: {
+      id: `seed_room_2_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Cabina 2 (Facial/Corporal)",
+      category: "FACIAL_CORPORAL",
+      isActive: true,
+    },
+    update: { name: "Cabina 2 (Facial/Corporal)", isActive: true },
+  });
+
+  const room3 = await prisma.room.upsert({
+    where: { id: `seed_room_3_${demoTenant.id}` },
+    create: {
+      id: `seed_room_3_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Cabina 3 (Pestañas/Cejas/Depilación)",
+      category: "PESTANAS_DEPILACION",
+      isActive: true,
+    },
+    update: { name: "Cabina 3 (Pestañas/Cejas/Depilación)", isActive: true },
+  });
+
+  // 3 Equipos (2 OWNED + 1 RENTED_EVENT)
+  const eqRadio = await prisma.equipment.upsert({
+    where: { id: `seed_eq_radio_${demoTenant.id}` },
+    create: {
+      id: `seed_eq_radio_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Radiofrecuencia",
+      ownershipType: "OWNED",
+      isActive: true,
+    },
+    update: { name: "Radiofrecuencia", ownershipType: "OWNED", isActive: true },
+  });
+
+  const eqDermapen = await prisma.equipment.upsert({
+    where: { id: `seed_eq_dermapen_${demoTenant.id}` },
+    create: {
+      id: `seed_eq_dermapen_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Dermapen",
+      ownershipType: "OWNED",
+      isActive: true,
+    },
+    update: { name: "Dermapen", ownershipType: "OWNED", isActive: true },
+  });
+
+  const eqLaser = await prisma.equipment.upsert({
+    where: { id: `seed_eq_laser_${demoTenant.id}` },
+    create: {
+      id: `seed_eq_laser_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Láser Soprano",
+      ownershipType: "RENTED_EVENT",
+      isActive: true,
+    },
+    update: {
+      name: "Láser Soprano",
+      ownershipType: "RENTED_EVENT",
+      isActive: true,
+    },
+  });
+
+  const existingLaserEqOv = await prisma.equipmentDateOverride.findFirst({
+    where: {
+      tenantId: demoTenant.id,
+      equipmentId: eqLaser.id,
+      reason: "Alquiler Jornada Láser",
+    },
+  });
+  if (!existingLaserEqOv) {
+    await prisma.equipmentDateOverride.create({
+      data: {
+        tenantId: demoTenant.id,
+        equipmentId: eqLaser.id,
+        date: laserDateUtc,
+        isAvailable: true,
+        startTime: "09:00",
+        endTime: "19:00",
+        reason: "Alquiler Jornada Láser",
+      },
+    });
+  }
+
+  // Servicios + compatibilidades
+  const svcLimpieza = await prisma.service.upsert({
+    where: { id: `seed_svc_limpieza_${demoTenant.id}` },
+    create: {
+      id: `seed_svc_limpieza_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Limpieza facial profunda",
+      category: "Facial",
+      durationMin: 50,
+      bufferAfterMin: 10,
+      priceCents: 3800000n,
+      depositType: "PERCENTAGE",
+      depositPercent: 30,
+      recommendedReturnDays: 30,
+      requiresConsent: false,
+      isActive: true,
+    },
+    update: { isActive: true },
+  });
+
+  const svcDermapen = await prisma.service.upsert({
+    where: { id: `seed_svc_dermapen_${demoTenant.id}` },
+    create: {
+      id: `seed_svc_dermapen_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Dermapen facial",
+      category: "Facial",
+      durationMin: 45,
+      bufferAfterMin: 15,
+      priceCents: 5200000n,
+      depositType: "FIXED",
+      depositFixedCents: 1500000n,
+      recommendedReturnDays: 30,
+      requiresConsent: true,
+      isActive: true,
+    },
+    update: { isActive: true },
+  });
+
+  const svcPerfilado = await prisma.service.upsert({
+    where: { id: `seed_svc_perfilado_${demoTenant.id}` },
+    create: {
+      id: `seed_svc_perfilado_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Perfilado de cejas",
+      category: "Cejas y Pestañas",
+      durationMin: 30,
+      bufferAfterMin: 5,
+      priceCents: 1600000n,
+      depositType: "NONE",
+      recommendedReturnDays: 21,
+      requiresConsent: false,
+      isActive: true,
+    },
+    update: { isActive: true },
+  });
+
+  const svcLifting = await prisma.service.upsert({
+    where: { id: `seed_svc_lifting_${demoTenant.id}` },
+    create: {
+      id: `seed_svc_lifting_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Lifting de pestañas",
+      category: "Cejas y Pestañas",
+      durationMin: 50,
+      bufferAfterMin: 10,
+      priceCents: 2800000n,
+      depositType: "PERCENTAGE",
+      depositPercent: 30,
+      recommendedReturnDays: 45,
+      requiresConsent: false,
+      isActive: true,
+    },
+    update: { isActive: true },
+  });
+
+  const svcLaser = await prisma.service.upsert({
+    where: { id: `seed_svc_laser_${demoTenant.id}` },
+    create: {
+      id: `seed_svc_laser_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Depilación láser pierna entera",
+      category: "Depilación Láser",
+      durationMin: 40,
+      bufferAfterMin: 10,
+      priceCents: 4500000n,
+      depositType: "FIXED",
+      depositFixedCents: 1500000n,
+      recommendedReturnDays: 30,
+      requiresConsent: true,
+      isActive: true,
+    },
+    update: { isActive: true },
+  });
+
+  // Compatibilidades (createMany skipDuplicates)
+  await prisma.serviceProfessional.createMany({
+    skipDuplicates: true,
+    data: [
+      { tenantId: demoTenant.id, serviceId: svcLimpieza.id, professionalId: profLaura.id },
+      { tenantId: demoTenant.id, serviceId: svcLimpieza.id, professionalId: profOwner.id },
+      { tenantId: demoTenant.id, serviceId: svcDermapen.id, professionalId: profLaura.id },
+      { tenantId: demoTenant.id, serviceId: svcDermapen.id, professionalId: profOwner.id },
+      { tenantId: demoTenant.id, serviceId: svcPerfilado.id, professionalId: profSofi.id },
+      { tenantId: demoTenant.id, serviceId: svcLifting.id, professionalId: profSofi.id },
+      { tenantId: demoTenant.id, serviceId: svcLaser.id, professionalId: profLaserExternal.id },
+    ],
+  });
+
+  await prisma.serviceRoom.createMany({
+    skipDuplicates: true,
+    data: [
+      { tenantId: demoTenant.id, serviceId: svcLimpieza.id, roomId: room1.id },
+      { tenantId: demoTenant.id, serviceId: svcLimpieza.id, roomId: room2.id },
+      { tenantId: demoTenant.id, serviceId: svcDermapen.id, roomId: room1.id },
+      { tenantId: demoTenant.id, serviceId: svcDermapen.id, roomId: room2.id },
+      { tenantId: demoTenant.id, serviceId: svcPerfilado.id, roomId: room3.id },
+      { tenantId: demoTenant.id, serviceId: svcLifting.id, roomId: room3.id },
+      { tenantId: demoTenant.id, serviceId: svcLaser.id, roomId: room3.id },
+    ],
+  });
+
+  await prisma.serviceEquipment.createMany({
+    skipDuplicates: true,
+    data: [
+      { tenantId: demoTenant.id, serviceId: svcLimpieza.id, equipmentId: eqRadio.id },
+      { tenantId: demoTenant.id, serviceId: svcDermapen.id, equipmentId: eqDermapen.id },
+      { tenantId: demoTenant.id, serviceId: svcLaser.id, equipmentId: eqLaser.id },
+    ],
+  });
+
+  // 3 Clientas demo
+  const clientCamila = await prisma.client.upsert({
+    where: { id: `seed_client_camila_${demoTenant.id}` },
+    create: {
+      id: `seed_client_camila_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      firstName: "Camila",
+      lastName: "Gómez",
+      phone: "+54 9 11 5123-4567",
+      email: "camila.gomez@demo.local",
+      notes: "Prefiere turnos por la mañana.",
+      isActive: true,
+    },
+    update: { isActive: true },
+  });
+
+  const clientMartina = await prisma.client.upsert({
+    where: { id: `seed_client_martina_${demoTenant.id}` },
+    create: {
+      id: `seed_client_martina_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      firstName: "Martina",
+      lastName: "Silva",
+      phone: "+54 9 11 5234-5678",
+      email: "martina.silva@demo.local",
+      isActive: true,
+    },
+    update: { isActive: true },
+  });
+
+  await prisma.client.upsert({
+    where: { id: `seed_client_lucia_${demoTenant.id}` },
+    create: {
+      id: `seed_client_lucia_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      firstName: "Lucía",
+      lastName: "Fernández",
+      phone: "+54 9 11 5345-6789",
+      email: "lucia.fernandez@demo.local",
+      isActive: true,
+    },
+    update: { isActive: true },
+  });
+
+  // 1 Visita encadenada de ejemplo (Limpieza facial con Laura en Cabina 1 + Perfilado con Sofi en Cabina 3)
+  let demoVisitDateKey = todayKey;
+  if (getDayOfWeekForDateKey(demoVisitDateKey) === 0) {
+    demoVisitDateKey = addDaysToDateKey(demoVisitDateKey, 1);
+  }
+  const chainedApptId = `seed_appt_chained_${demoTenant.id}`;
+  const existingChained = await prisma.appointment.findUnique({
+    where: { id: chainedApptId },
+  });
+
+  if (!existingChained) {
+    const b1Start = tenantDateTimeToUtc(demoVisitDateKey, "10:00", TENANT_TZ);
+    const b1End = tenantDateTimeToUtc(demoVisitDateKey, "10:50", TENANT_TZ);
+    const b2Start = tenantDateTimeToUtc(demoVisitDateKey, "10:50", TENANT_TZ);
+    const b2End = tenantDateTimeToUtc(demoVisitDateKey, "11:20", TENANT_TZ);
+
+    const appt = await prisma.appointment.create({
+      data: {
+        id: chainedApptId,
+        tenantId: demoTenant.id,
+        clientId: clientCamila.id,
+        startsAt: b1Start,
+        endsAt: b2End,
+        status: "CONFIRMED",
+        expectedDepositCents: 1140000n,
+        paidDepositCents: 1140000n,
+        depositStatus: "PAID",
+        depositPaymentMethod: "TRANSFER",
+        depositReference: "TRF-DEMO-001",
+        notes: "Visita combo encadenada demo (Cabina 1 -> Cabina 3)",
+      },
+    });
+
+    const item1 = await prisma.appointmentItem.create({
+      data: {
+        id: `seed_item_1_${demoTenant.id}`,
+        tenantId: demoTenant.id,
+        appointmentId: appt.id,
+        sortOrder: 0,
+        serviceId: svcLimpieza.id,
+        professionalId: profLaura.id,
+        roomId: room1.id,
+        startAt: b1Start,
+        endAt: b1End,
+        bufferAfterMin: 10,
+        itemStatus: "PENDING",
+        listPriceCents: svcLimpieza.priceCents,
+      },
+    });
+
+    await prisma.appointmentItemEquipment.create({
+      data: {
+        tenantId: demoTenant.id,
+        appointmentItemId: item1.id,
+        equipmentId: eqRadio.id,
+      },
+    });
+
+    await prisma.appointmentItem.create({
+      data: {
+        id: `seed_item_2_${demoTenant.id}`,
+        tenantId: demoTenant.id,
+        appointmentId: appt.id,
+        sortOrder: 1,
+        serviceId: svcPerfilado.id,
+        professionalId: profSofi.id,
+        roomId: room3.id,
+        startAt: b2Start,
+        endAt: b2End,
+        bufferAfterMin: 5,
+        itemStatus: "PENDING",
+        listPriceCents: svcPerfilado.priceCents,
+      },
+    });
+  }
+
+  // 1 Registro en lista de espera demo
+  const demoWaitlistId = `seed_waitlist_1_${demoTenant.id}`;
+  await prisma.waitlistEntry.upsert({
+    where: { id: demoWaitlistId },
+    create: {
+      id: demoWaitlistId,
+      tenantId: demoTenant.id,
+      clientId: clientMartina.id,
+      serviceId: svcLimpieza.id,
+      preferredProfessionalId: profLaura.id,
+      preferredDateFrom: parseDateKeyToUtcMidnight(demoVisitDateKey),
+      preferredDateTo: parseDateKeyToUtcMidnight(
+        addDaysToDateKey(demoVisitDateKey, 7)
+      ),
+      preferredTimeSlot: "MORNING",
+      status: "WAITING",
+      notes: "Avisar si se libera un turno por la mañana.",
+    },
+    update: {},
+  });
+
   const existingSeedAudit = await prisma.auditLog.findFirst({
     where: {
       tenantId: demoTenant.id,
-      action: "SEED_INITIALIZED",
+      action: "SEED_FASE1A_INITIALIZED",
       entity: "Tenant",
       entityId: demoTenant.id,
     },
@@ -145,23 +679,24 @@ async function main() {
       data: {
         tenantId: demoTenant.id,
         userId: superAdmin.id,
-        action: "SEED_INITIALIZED",
+        action: "SEED_FASE1A_INITIALIZED",
         entity: "Tenant",
         entityId: demoTenant.id,
         metadata: {
-          enabledModules: Array.from(DEMO_ENABLED_MODULES),
+          laserEventDate: laserDateKey,
+          chainedDemoDate: demoVisitDateKey,
         },
       },
     });
   }
 
-  console.log("Seed idempotente completado:");
-  console.log(`  - SUPER_ADMIN: ${superAdmin.email}`);
-  console.log(`  - Tenant Demo: ${demoTenant.name} (/t/${demoTenant.slug})`);
-  console.log(`  - OWNER Demo:  ${demoOwner.email}`);
-  console.log(
-    `  - Módulos activos: ${Array.from(DEMO_ENABLED_MODULES).join(", ")}`
-  );
+  console.log("Seed idempotente (Fase 0 + Fase 1A) completado:");
+  console.log(`  - SUPER_ADMIN:  ${superAdmin.email}`);
+  console.log(`  - OWNER:        ${demoOwner.email} (vinculada a Professional)`);
+  console.log(`  - RECEPTIONIST: ${receptionist.email}`);
+  console.log(`  - PROFESSIONAL: ${lauraUser.email} / ${sofiUser.email}`);
+  console.log(`  - Jornada Láser (Externa + Láser Soprano): ${laserDateKey}`);
+  console.log(`  - Visita encadenada demo: ${demoVisitDateKey} 10:00–11:20`);
 }
 
 main()

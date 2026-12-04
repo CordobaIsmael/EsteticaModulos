@@ -1,4 +1,4 @@
-import type { ModuleKey } from "@prisma/client";
+import type { ModuleKey, Role } from "@prisma/client";
 
 export type ModuleIconName =
   | "sparkles"
@@ -21,6 +21,8 @@ export interface ModuleDefinition {
   icon: ModuleIconName;
   /** Dependencias directas requeridas para habilitar y ejecutar el módulo */
   dependencies: readonly ModuleKey[];
+  /** Roles que pueden ver y operar este módulo en el sidebar administrativo */
+  allowedRoles: readonly Role[];
   /** Orden sugerido en navegación lateral y panel admin */
   order: number;
 }
@@ -43,10 +45,11 @@ export const MODULE_REGISTRY: Record<ModuleKey, ModuleDefinition> = {
     name: "Catálogo de Servicios",
     shortName: "Catálogo",
     description:
-      "Tratamientos, duraciones, precios base y categorías de servicios del centro.",
+      "Tratamientos, duraciones, precios base, profesionales, cabinas y aparatología.",
     routeSlug: "catalog",
     icon: "sparkles",
     dependencies: [],
+    allowedRoles: ["OWNER", "RECEPTIONIST"],
     order: 10,
   },
   CLIENTS: {
@@ -58,6 +61,7 @@ export const MODULE_REGISTRY: Record<ModuleKey, ModuleDefinition> = {
     routeSlug: "clients",
     icon: "users",
     dependencies: [],
+    allowedRoles: ["OWNER", "RECEPTIONIST"],
     order: 20,
   },
   AGENDA: {
@@ -65,10 +69,11 @@ export const MODULE_REGISTRY: Record<ModuleKey, ModuleDefinition> = {
     name: "Agenda y Turnos",
     shortName: "Agenda",
     description:
-      "Gestión de turnos por profesional y cabina, bloqueos y estados de asistencia.",
+      "Gestión de visitas encadenadas por profesional, cabina y equipo, señas y lista de espera.",
     routeSlug: "agenda",
     icon: "calendar",
     dependencies: ["CATALOG", "CLIENTS"],
+    allowedRoles: ["OWNER", "RECEPTIONIST"],
     order: 30,
   },
   CLINICAL_RECORDS: {
@@ -80,6 +85,7 @@ export const MODULE_REGISTRY: Record<ModuleKey, ModuleDefinition> = {
     routeSlug: "clinical-records",
     icon: "file-heart",
     dependencies: ["CLIENTS"],
+    allowedRoles: ["OWNER", "RECEPTIONIST", "PROFESSIONAL"],
     order: 40,
   },
   PACKS: {
@@ -91,6 +97,7 @@ export const MODULE_REGISTRY: Record<ModuleKey, ModuleDefinition> = {
     routeSlug: "packs",
     icon: "package",
     dependencies: ["CATALOG", "CLIENTS"],
+    allowedRoles: ["OWNER", "RECEPTIONIST"],
     order: 50,
   },
   BILLING: {
@@ -102,6 +109,7 @@ export const MODULE_REGISTRY: Record<ModuleKey, ModuleDefinition> = {
     routeSlug: "billing",
     icon: "receipt",
     dependencies: ["CATALOG", "CLIENTS"],
+    allowedRoles: ["OWNER", "RECEPTIONIST"],
     order: 60,
   },
   COMMISSIONS: {
@@ -113,6 +121,7 @@ export const MODULE_REGISTRY: Record<ModuleKey, ModuleDefinition> = {
     routeSlug: "commissions",
     icon: "percent",
     dependencies: ["CATALOG", "AGENDA", "BILLING"],
+    allowedRoles: ["OWNER"],
     order: 70,
   },
   INVENTORY: {
@@ -124,6 +133,7 @@ export const MODULE_REGISTRY: Record<ModuleKey, ModuleDefinition> = {
     routeSlug: "inventory",
     icon: "boxes",
     dependencies: [],
+    allowedRoles: ["OWNER", "RECEPTIONIST"],
     order: 80,
   },
   RETENTION: {
@@ -135,6 +145,7 @@ export const MODULE_REGISTRY: Record<ModuleKey, ModuleDefinition> = {
     routeSlug: "retention",
     icon: "repeat",
     dependencies: ["CLIENTS", "AGENDA"],
+    allowedRoles: ["OWNER", "RECEPTIONIST"],
     order: 90,
   },
 };
@@ -165,10 +176,6 @@ export function buildModuleRoute(tenantSlug: string, key: ModuleKey): string {
   return `/t/${tenantSlug}/${MODULE_REGISTRY[key].routeSlug}`;
 }
 
-/**
- * Devuelve todas las dependencias (directas + transitivas) de un módulo en orden topológico.
- * Detecta ciclos como salvaguarda ante futuras modificaciones del registro.
- */
 export function getTransitiveDependencies(key: ModuleKey): ModuleKey[] {
   const visited = new Set<ModuleKey>();
   const visiting = new Set<ModuleKey>();
@@ -198,9 +205,6 @@ export function getTransitiveDependencies(key: ModuleKey): ModuleKey[] {
   return ordered;
 }
 
-/**
- * Devuelve los módulos que dependen directa o transitivamente de `key`.
- */
 export function getTransitiveDependents(key: ModuleKey): ModuleKey[] {
   return MODULE_KEYS.filter(
     (candidate) =>
@@ -208,9 +212,6 @@ export function getTransitiveDependents(key: ModuleKey): ModuleKey[] {
   );
 }
 
-/**
- * Valida si `key` puede activarse dado el conjunto de módulos actualmente habilitados.
- */
 export function validateModuleEnable(
   key: ModuleKey,
   currentlyEnabled: ReadonlySet<ModuleKey>
@@ -226,9 +227,6 @@ export function validateModuleEnable(
   return { ok: true };
 }
 
-/**
- * Valida si `key` puede desactivarse sin dejar módulos activos sin sus dependencias.
- */
 export function validateModuleDisable(
   key: ModuleKey,
   currentlyEnabled: ReadonlySet<ModuleKey>
@@ -244,10 +242,6 @@ export function validateModuleDisable(
   return { ok: true };
 }
 
-/**
- * Un módulo está efectivamente habilitado en runtime solo si figura activo Y todas sus
- * dependencias transitivas también están activas.
- */
 export function isModuleEffectivelyEnabled(
   key: ModuleKey,
   enabledModules: ReadonlySet<ModuleKey>

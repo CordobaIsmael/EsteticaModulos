@@ -173,8 +173,8 @@ export async function getUserAccessibleTenants(
 }
 
 /**
- * Política post-login acordada en Fase 0:
- * - 1 sola membresía activa -> /t/[slug]/dashboard
+ * Política post-login:
+ * - 1 sola membresía activa -> /t/[slug]/mi-agenda (si PROFESSIONAL) o /t/[slug]/dashboard
  * - Varias membresías activas -> /select-tenant
  * - SUPER_ADMIN sin membresías -> /admin
  * - Usuario sin membresías y sin rol super admin -> /no-access
@@ -185,7 +185,9 @@ export async function resolvePostLoginRedirect(
   const tenants = await getUserAccessibleTenants(user.id);
 
   if (tenants.length === 1 && tenants[0]) {
-    return `/t/${tenants[0].slug}/dashboard`;
+    const landing =
+      tenants[0].role === "PROFESSIONAL" ? "mi-agenda" : "dashboard";
+    return `/t/${tenants[0].slug}/${landing}`;
   }
 
   if (tenants.length > 1) {
@@ -197,4 +199,22 @@ export async function resolvePostLoginRedirect(
   }
 
   return "/no-access";
+}
+
+export async function getLinkedProfessionalForUser(
+  tenantId: string,
+  userId: string
+): Promise<{ id: string; name: string; colorHex: string } | null> {
+  return prisma.professional.findFirst({
+    where: {
+      tenantId,
+      userId,
+      isActive: true,
+    },
+    select: {
+      id: true,
+      name: true,
+      colorHex: true,
+    },
+  });
 }
