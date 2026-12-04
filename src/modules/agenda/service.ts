@@ -11,6 +11,8 @@ import { prisma } from "@/core/db/prisma";
 import { AppError, ForbiddenError, ValidationError } from "@/core/errors";
 import {
   getClinicalAlertBadgesForClients,
+  notifyBillingDepositConfirmed,
+  notifyBillingDepositConvertedToCredit,
   type ClinicalAlertBadge,
 } from "@/core/modules/contracts";
 import { getWhatsAppProvider } from "@/core/notifications/whatsapp";
@@ -610,6 +612,7 @@ export async function confirmDeposit(params: {
   actorUserId: string;
   actorRole: Role;
   input: unknown;
+  paidAt?: Date;
 }) {
   assertReceptionOrOwnerRole(params.actorRole);
   const parsed = confirmDepositSchema.parse(params.input);
@@ -649,6 +652,19 @@ export async function confirmDeposit(params: {
         status: appt.status === "PENDING_DEPOSIT" ? "CONFIRMED" : appt.status,
       },
     });
+
+    await notifyBillingDepositConfirmed(
+      {
+        tenantId: params.tenantId,
+        appointmentId: updated.id,
+        paidDepositCents,
+        paymentMethod: parsed.paymentMethod,
+        reference: parsed.reference,
+        actorUserId: params.actorUserId,
+        paidAt: params.paidAt,
+      },
+      tx
+    );
 
     await recordAuditLog(
       {
@@ -1165,6 +1181,18 @@ export async function convertDepositToCredit(params: {
         depositStatus: "CONVERTED_TO_CREDIT",
       },
     });
+
+    await notifyBillingDepositConvertedToCredit(
+      {
+        tenantId: params.tenantId,
+        appointmentId: updated.id,
+        clientId: appt.clientId,
+        paidDepositCents: appt.paidDepositCents,
+        reason: parsed.reason,
+        actorUserId: params.actorUserId,
+      },
+      tx
+    );
 
     await recordAuditLog(
       {

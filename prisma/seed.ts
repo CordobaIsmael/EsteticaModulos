@@ -754,10 +754,63 @@ async function main() {
     update: {},
   });
 
+  // ============================================================================
+  // FASE 1C: BILLING (Medios de pago, caja abierta con cambio inicial y 1 gasto chico)
+  // ============================================================================
+  const defaultMethods = [
+    { code: "CASH" as const, label: "Efectivo", defaultAdjustmentBps: -1000, allowManualAdjustmentOverride: true, countsAsCashDrawer: true },
+    { code: "TRANSFER" as const, label: "Transferencia / Alias", defaultAdjustmentBps: 0, allowManualAdjustmentOverride: true, countsAsCashDrawer: false },
+    { code: "MERCADO_PAGO_QR" as const, label: "Mercado Pago / QR", defaultAdjustmentBps: 0, allowManualAdjustmentOverride: true, countsAsCashDrawer: false },
+    { code: "DEBIT" as const, label: "Débito", defaultAdjustmentBps: 0, allowManualAdjustmentOverride: true, countsAsCashDrawer: false },
+    { code: "CREDIT" as const, label: "Crédito", defaultAdjustmentBps: 1500, allowManualAdjustmentOverride: true, countsAsCashDrawer: false },
+    { code: "CLIENT_CREDIT" as const, label: "Saldo a favor", defaultAdjustmentBps: 0, allowManualAdjustmentOverride: false, countsAsCashDrawer: false },
+    { code: "VOUCHER" as const, label: "Voucher / Gift Card", defaultAdjustmentBps: 0, allowManualAdjustmentOverride: false, countsAsCashDrawer: false },
+  ];
+
+  for (const m of defaultMethods) {
+    await prisma.paymentMethodConfig.upsert({
+      where: { tenantId_code: { tenantId: demoTenant.id, code: m.code } },
+      create: { tenantId: demoTenant.id, ...m, isActive: true },
+      update: {},
+    });
+  }
+
+  let openCashSession = await prisma.cashRegisterSession.findFirst({
+    where: { tenantId: demoTenant.id, status: "OPEN" },
+  });
+  if (!openCashSession) {
+    openCashSession = await prisma.cashRegisterSession.upsert({
+      where: { id: `seed_cash_open_${demoTenant.id}` },
+      create: {
+        id: `seed_cash_open_${demoTenant.id}`,
+        tenantId: demoTenant.id,
+        status: "OPEN",
+        openedByUserId: receptionist.id,
+        openingCashCents: 2000000n, // $20.000 cambio inicial
+      },
+      update: {},
+    });
+  }
+
+  await prisma.expense.upsert({
+    where: { id: `seed_expense_1_${demoTenant.id}` },
+    create: {
+      id: `seed_expense_1_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      cashRegisterSessionId: openCashSession.id,
+      category: "COFFEE_SNACKS",
+      description: "Café, agua mineral y algodones para recepción",
+      amountCents: 450000n, // $4.500
+      paymentMethod: "CASH",
+      createdByUserId: receptionist.id,
+    },
+    update: {},
+  });
+
   const existingSeedAudit = await prisma.auditLog.findFirst({
     where: {
       tenantId: demoTenant.id,
-      action: "SEED_FASE1B_INITIALIZED",
+      action: "SEED_FASE1C_INITIALIZED",
       entity: "Tenant",
       entityId: demoTenant.id,
     },
@@ -769,26 +822,28 @@ async function main() {
       data: {
         tenantId: demoTenant.id,
         userId: superAdmin.id,
-        action: "SEED_FASE1B_INITIALIZED",
+        action: "SEED_FASE1C_INITIALIZED",
         entity: "Tenant",
         entityId: demoTenant.id,
         metadata: {
           laserEventDate: laserDateKey,
           chainedDemoDate: demoVisitDateKey,
           clinicalDemoClient: clientCamila.id,
+          openCashSessionId: openCashSession.id,
         },
       },
     });
   }
 
-  console.log("Seed idempotente (Fase 0 + Fase 1A + Fase 1B) completado:");
+  console.log("Seed idempotente (Fase 0 + Fase 1A + Fase 1B + Fase 1C) completado:");
   console.log(`  - SUPER_ADMIN:  ${superAdmin.email}`);
-  console.log(`  - OWNER:        ${demoOwner.email} (vinculada a Professional)`);
+  console.log(`  - OWNER:        ${demoOwner.email} (${demoOwner.name}, vinculada a Professional)`);
   console.log(`  - RECEPTIONIST: ${receptionist.email}`);
   console.log(`  - PROFESSIONAL: ${lauraUser.email} / ${sofiUser.email}`);
   console.log(`  - Jornada Láser (Externa + Láser Soprano): ${laserDateKey}`);
   console.log(`  - Visita encadenada demo: ${demoVisitDateKey} 10:00–11:20`);
   console.log("  - Ficha Clínica demo: Camila (2 alertas rojas + revisión vencida + evolución previa), Martina (consentimiento vigente)");
+  console.log("  - Caja demo: ABIERTA con $20.000 cambio inicial, medios (-10% Efectivo, +15% Crédito) y 1 gasto chico ($4.500)");
 }
 
 main()

@@ -17,6 +17,7 @@ import {
   Link2,
   MessageCircle,
   Plus,
+  Receipt,
   Settings,
   ShieldCheck,
   Trash2,
@@ -138,6 +139,7 @@ export function AgendaWorkspace({
   clients,
   waitlist,
   hasClinicalRecords,
+  hasBilling,
   policy,
 }: {
   tenantSlug: string;
@@ -152,6 +154,7 @@ export function AgendaWorkspace({
   clients: ClientDirectoryItem[];
   waitlist: WaitlistRow[];
   hasClinicalRecords: boolean;
+  hasBilling: boolean;
   policy: AgendaPolicyDTO;
 }) {
   const router = useRouter();
@@ -783,13 +786,25 @@ export function AgendaWorkspace({
                                 ) : null}
                               </div>
 
-                              <button
-                                type="button"
-                                onClick={() => openDetail(appt)}
-                                className="cursor-pointer text-[11px] font-medium text-primary hover:underline"
-                              >
-                                Gestionar
-                              </button>
+                              <div className="flex items-center gap-2">
+                                {hasBilling && !isCancelled ? (
+                                  <Link
+                                    href={`/t/${tenantSlug}/billing?appointmentId=${appt.id}`}
+                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:underline"
+                                    title="Cobrar visita en caja"
+                                  >
+                                    <Receipt className="h-3 w-3" />
+                                    Cobrar
+                                  </Link>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  onClick={() => openDetail(appt)}
+                                  className="cursor-pointer text-[11px] font-medium text-primary hover:underline"
+                                >
+                                  Gestionar
+                                </button>
+                              </div>
                             </div>
                           </div>
                         );
@@ -1560,6 +1575,19 @@ export function AgendaWorkspace({
 
               {/* Quick reception actions */}
               <div className="flex flex-wrap gap-2">
+                {hasBilling &&
+                selectedAppt.status !== "CANCELLED_IN_TIME" &&
+                selectedAppt.status !== "CANCELLED_LATE" &&
+                selectedAppt.status !== "NO_SHOW" ? (
+                  <Button asChild size="sm">
+                    <Link
+                      href={`/t/${tenantSlug}/billing?appointmentId=${selectedAppt.id}`}
+                    >
+                      <Receipt className="h-3.5 w-3.5" />
+                      Cobrar visita
+                    </Link>
+                  </Button>
+                ) : null}
                 {hasClinicalRecords ? (
                   <Button asChild size="sm" variant="secondary">
                     <Link

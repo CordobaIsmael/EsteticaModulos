@@ -1,3 +1,4 @@
+import type { PaymentMethodCode, Prisma } from "@prisma/client";
 import { getEnabledModulesForTenant } from "@/core/modules/guards";
 import { isModuleEffectivelyEnabled } from "@/core/modules/registry";
 
@@ -82,4 +83,79 @@ export async function getClinicalAlertBadgesForClients(
     }
   }
   return result;
+}
+
+// ============================================================================
+// CONTRATO DESACOPLADO AGENDA -> BILLING (Fase 1C)
+// ============================================================================
+
+export interface BillingDepositConfirmedEvent {
+  tenantId: string;
+  appointmentId: string;
+  paidDepositCents: bigint;
+  paymentMethod: PaymentMethodCode;
+  reference?: string | null;
+  actorUserId: string;
+  paidAt?: Date;
+}
+
+export interface BillingDepositConvertedToCreditEvent {
+  tenantId: string;
+  appointmentId: string;
+  clientId: string;
+  paidDepositCents: bigint;
+  reason: string;
+  actorUserId: string;
+}
+
+export interface BillingAgendaHookProvider {
+  onDepositConfirmed(
+    event: BillingDepositConfirmedEvent,
+    tx: Prisma.TransactionClient
+  ): Promise<void>;
+  onDepositConvertedToCredit(
+    event: BillingDepositConvertedToCreditEvent,
+    tx: Prisma.TransactionClient
+  ): Promise<void>;
+}
+
+let registeredBillingAgendaHookProvider: BillingAgendaHookProvider | null = null;
+
+export function registerBillingAgendaHookProvider(
+  provider: BillingAgendaHookProvider | null
+): void {
+  registeredBillingAgendaHookProvider = provider;
+}
+
+async function isBillingEnabledInTx(
+  tenantId: string,
+  tx: Prisma.TransactionClient
+): Promise<boolean> {
+  const rows = await tx.tenantModule.findMany({
+    where: { tenantId, enabled: true },
+    select: { moduleKey: true },
+  });
+  const enabledSet = new Set(rows.map((r) => r.moduleKey));
+  return isModuleEffectivelyEnabled("BILLING", enabledSet);
+}
+
+export async function notifyBillingDepositConfirmed(
+  event: BillingDepositConfirmedEvent,
+  tx: Prisma.TransactionClient
+): Promise<void> {
+  if (!registeredBillingAgendaHookProvider) return;
+  if (!(await isBillingEnabledInTx(event.tenantId, tx))) return;
+  await registeredBillingAgendaHookProvider.onDepositConfirmed(event, tx);
+}
+
+export async function notifyBillingDepositConvertedToCredit(
+  event: BillingDepositConvertedToCreditEvent,
+  tx: Prisma.TransactionClient
+): Promise<void> {
+  if (!registeredBillingAgendaHookProvider) return;
+  if (!(await isBillingEnabledInTx(event.tenantId, tx))) return;
+  await registeredBillingAgendaHookProvider.onDepositConvertedToCredit(
+    event,
+    tx
+  );
 }

@@ -63,6 +63,13 @@ model Tenant {
   sessionRecords            SessionRecord[]
   sessionPhotos             SessionPhoto[]
   clientConsents            ClientConsent[]
+  paymentMethodConfigs      PaymentMethodConfig[]
+  cashRegisterSessions      CashRegisterSession[]
+  sales                     Sale[]
+  saleItems                 SaleItem[]
+  payments                  Payment[]
+  clientWalletTransactions  ClientWalletTransaction[]
+  expenses                  Expense[]
 }
 
 model User {
@@ -75,14 +82,22 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  memberships            TenantMembership[]
-  sessions               Session[]
-  auditLogs              AuditLog[]
-  professionals          Professional[]
-  reviewedProfiles       ClientClinicalProfile[] @relation("ClinicalProfileReviewer")
-  createdSessionRecords  SessionRecord[]         @relation("SessionRecordAuthor")
-  uploadedSessionPhotos  SessionPhoto[]          @relation("SessionPhotoUploader")
-  uploadedClientConsents ClientConsent[]         @relation("ClientConsentUploader")
+  memberships               TenantMembership[]
+  sessions                  Session[]
+  auditLogs                 AuditLog[]
+  professionals             Professional[]
+  reviewedProfiles          ClientClinicalProfile[]   @relation("ClinicalProfileReviewer")
+  createdSessionRecords     SessionRecord[]           @relation("SessionRecordAuthor")
+  uploadedSessionPhotos     SessionPhoto[]            @relation("SessionPhotoUploader")
+  uploadedClientConsents    ClientConsent[]           @relation("ClientConsentUploader")
+  openedCashSessions        CashRegisterSession[]     @relation("CashSessionOpener")
+  closedCashSessions        CashRegisterSession[]     @relation("CashSessionCloser")
+  createdSales              Sale[]                    @relation("SaleCreator")
+  voidedSales               Sale[]                    @relation("SaleVoider")
+  recordedPayments          Payment[]                 @relation("PaymentRecorder")
+  createdWalletTransactions ClientWalletTransaction[] @relation("WalletTxCreator")
+  createdExpenses           Expense[]                 @relation("ExpenseCreator")
+  voidedExpenses            Expense[]                 @relation("ExpenseVoider")
 }
 
 model Session {
@@ -186,6 +201,7 @@ model Professional {
   appointmentItems AppointmentItem[]
   waitlistEntries  WaitlistEntry[]
   sessionRecords   SessionRecord[]
+  saleItems        SaleItem[]
 
   @@unique([tenantId, userId])
   @@index([tenantId, isActive])
@@ -294,6 +310,7 @@ model Service {
   appointmentItems AppointmentItem[]
   waitlistEntries  WaitlistEntry[]
   sessionRecords   SessionRecord[]
+  saleItems        SaleItem[]
 
   @@index([tenantId, isActive])
   @@index([tenantId, category])
@@ -358,10 +375,12 @@ model Client {
   tenant           Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   appointments     Appointment[]
   waitlistEntries  WaitlistEntry[]
-  clinicalProfiles ClientClinicalProfile[]
-  sessionRecords   SessionRecord[]
-  sessionPhotos    SessionPhoto[]
-  clientConsents   ClientConsent[]
+  clinicalProfiles   ClientClinicalProfile[]
+  sessionRecords     SessionRecord[]
+  sessionPhotos      SessionPhoto[]
+  clientConsents     ClientConsent[]
+  sales              Sale[]
+  walletTransactions ClientWalletTransaction[]
 
   @@index([tenantId, phone])
   @@index([tenantId, lastName, firstName])
@@ -450,9 +469,11 @@ model Appointment {
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt
 
-  tenant Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  client Client            @relation(fields: [clientId], references: [id], onDelete: Restrict)
-  items  AppointmentItem[]
+  tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client   Client            @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  items    AppointmentItem[]
+  sales    Sale[]
+  payments Payment[]
 
   @@index([tenantId, startsAt])
   @@index([tenantId, clientId, startsAt])
@@ -475,13 +496,14 @@ model AppointmentItem {
   createdAt      DateTime              @default(now())
   updatedAt      DateTime              @updatedAt
 
-  tenant       Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  appointment  Appointment                @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
-  service      Service                    @relation(fields: [serviceId], references: [id], onDelete: Restrict)
-  professional Professional               @relation(fields: [professionalId], references: [id], onDelete: Restrict)
+  tenant         Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointment    Appointment                @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  service        Service                    @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  professional   Professional               @relation(fields: [professionalId], references: [id], onDelete: Restrict)
   room           Room?                      @relation(fields: [roomId], references: [id], onDelete: Restrict)
   equipments     AppointmentItemEquipment[]
   sessionRecords SessionRecord[]
+  saleItems      SaleItem[]
 
   @@index([tenantId, appointmentId])
   @@index([tenantId, startAt, endAt])
@@ -652,4 +674,247 @@ model ClientConsent {
   uploadedByUser User   @relation("ClientConsentUploader", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
 
   @@index([tenantId, clientId, treatmentCategory])
+}
+
+// ============================================================================
+// FASE 1C: BILLING (CAJA DIARIA, COBROS COMBINADOS, BILLETERA, GASTOS, CIERRE)
+// ============================================================================
+
+enum PaymentMethodCode {
+  CASH
+  TRANSFER
+  MERCADO_PAGO_QR
+  DEBIT
+  CREDIT
+  CLIENT_CREDIT
+  VOUCHER
+}
+
+enum CashRegisterStatus {
+  OPEN
+  CLOSED
+}
+
+enum SaleStatus {
+  OPEN
+  PARTIALLY_PAID
+  PAID
+  VOIDED
+}
+
+enum SaleItemType {
+  SERVICE
+  PRODUCT
+  PACK
+  VOUCHER
+  OTHER
+}
+
+enum PaymentKind {
+  SALE_PAYMENT
+  DEPOSIT
+}
+
+enum WalletTransactionType {
+  DEPOSIT_EXCEPTION_CREDIT
+  MANUAL_CREDIT
+  PAYMENT_DEBIT
+  SALE_VOID_REFUND
+  MANUAL_DEBIT
+}
+
+enum WalletReferenceType {
+  APPOINTMENT
+  SALE
+  MANUAL
+}
+
+enum ExpenseCategory {
+  SUPPLIES
+  COFFEE_SNACKS
+  DISPOSABLES
+  EQUIPMENT_MAINTENANCE
+  UTILITIES
+  OTHER
+}
+
+model PaymentMethodConfig {
+  id                            String            @id @default(cuid())
+  tenantId                      String
+  code                          PaymentMethodCode
+  label                         String
+  defaultAdjustmentBps          Int               @default(0)
+  allowManualAdjustmentOverride Boolean           @default(true)
+  countsAsCashDrawer            Boolean           @default(false)
+  isActive                      Boolean           @default(true)
+  createdAt                     DateTime          @default(now())
+  updatedAt                     DateTime          @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, code])
+  @@index([tenantId, isActive])
+}
+
+model CashRegisterSession {
+  id                  String             @id @default(cuid())
+  tenantId            String
+  status              CashRegisterStatus @default(OPEN)
+  openedByUserId      String
+  openedAt            DateTime           @default(now())
+  openingCashCents    BigInt             @default(0)
+  closedByUserId      String?
+  closedAt            DateTime?
+  expectedCashCents   BigInt?
+  countedCashCents    BigInt?
+  cashDifferenceCents BigInt?
+  closingSummary      Json?
+  closingNotes        String?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  openedByUser User      @relation("CashSessionOpener", fields: [openedByUserId], references: [id], onDelete: Restrict)
+  closedByUser User?     @relation("CashSessionCloser", fields: [closedByUserId], references: [id], onDelete: SetNull)
+  payments     Payment[]
+  expenses     Expense[]
+
+  @@index([tenantId, status])
+  @@index([tenantId, openedAt])
+}
+
+model Sale {
+  id                    String     @id @default(cuid())
+  tenantId              String
+  clientId              String?
+  appointmentId         String?
+  status                SaleStatus @default(OPEN)
+  listSubtotalCents     BigInt
+  manualDiscountCents   BigInt     @default(0)
+  netSubtotalCents      BigInt
+  appliedDepositCents   BigInt     @default(0)
+  totalPaidAppliedCents BigInt     @default(0)
+  totalCollectedCents   BigInt     @default(0)
+  balanceDueCents       BigInt
+  notes                 String?
+  createdByUserId       String
+  createdAt             DateTime   @default(now())
+  updatedAt             DateTime   @updatedAt
+  voidedAt              DateTime?
+  voidedByUserId        String?
+  voidReason            String?
+
+  tenant        Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client        Client?      @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  createdByUser User         @relation("SaleCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  voidedByUser  User?        @relation("SaleVoider", fields: [voidedByUserId], references: [id], onDelete: SetNull)
+  items         SaleItem[]
+  payments      Payment[]
+
+  @@index([tenantId, createdAt])
+  @@index([tenantId, status])
+  @@index([tenantId, clientId])
+  @@index([tenantId, appointmentId])
+}
+
+model SaleItem {
+  id                 String       @id @default(cuid())
+  tenantId           String
+  saleId             String
+  itemType           SaleItemType
+  appointmentItemId  String?
+  serviceId          String?
+  professionalId     String?
+  productId          String?
+  description        String
+  quantity           Int          @default(1)
+  unitListPriceCents BigInt
+  discountCents      BigInt       @default(0)
+  netTotalCents      BigInt
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sale            Sale             @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  appointmentItem AppointmentItem? @relation(fields: [appointmentItemId], references: [id], onDelete: SetNull)
+  service         Service?         @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  professional    Professional?    @relation(fields: [professionalId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, saleId])
+  @@index([tenantId, appointmentItemId])
+  @@index([tenantId, professionalId])
+}
+
+model Payment {
+  id                    String            @id @default(cuid())
+  tenantId              String
+  saleId                String?
+  appointmentId         String?
+  cashRegisterSessionId String?
+  kind                  PaymentKind
+  paymentMethod         PaymentMethodCode
+  appliedToDebtCents    BigInt
+  adjustmentBps         Int               @default(0)
+  adjustmentCents       BigInt            @default(0)
+  collectedAmountCents  BigInt
+  reference             String?
+  paidAt                DateTime          @default(now())
+  recordedByUserId      String
+  voidedAt              DateTime?
+
+  tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  sale                Sale?                @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  appointment         Appointment?         @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  cashRegisterSession CashRegisterSession? @relation(fields: [cashRegisterSessionId], references: [id], onDelete: SetNull)
+  recordedByUser      User                 @relation("PaymentRecorder", fields: [recordedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, paidAt])
+  @@index([tenantId, cashRegisterSessionId])
+  @@index([tenantId, saleId])
+  @@index([tenantId, appointmentId])
+}
+
+model ClientWalletTransaction {
+  id                String                @id @default(cuid())
+  tenantId          String
+  clientId          String
+  type              WalletTransactionType
+  amountCents       BigInt
+  balanceAfterCents BigInt
+  referenceType     WalletReferenceType
+  referenceId       String?
+  reason            String
+  createdByUserId   String
+  createdAt         DateTime              @default(now())
+
+  tenant        Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client        Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdByUser User   @relation("WalletTxCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, clientId, createdAt])
+  @@index([tenantId, referenceType, referenceId])
+}
+
+model Expense {
+  id                    String            @id @default(cuid())
+  tenantId              String
+  cashRegisterSessionId String?
+  category              ExpenseCategory
+  description           String
+  amountCents           BigInt
+  paymentMethod         PaymentMethodCode
+  spentAt               DateTime          @default(now())
+  receiptKey            String?
+  createdByUserId       String
+  createdAt             DateTime          @default(now())
+  voidedAt              DateTime?
+  voidedByUserId        String?
+  voidReason            String?
+
+  tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  cashRegisterSession CashRegisterSession? @relation(fields: [cashRegisterSessionId], references: [id], onDelete: SetNull)
+  createdByUser       User                 @relation("ExpenseCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  voidedByUser        User?                @relation("ExpenseVoider", fields: [voidedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, spentAt])
+  @@index([tenantId, cashRegisterSessionId])
 }

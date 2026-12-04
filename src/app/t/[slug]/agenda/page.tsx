@@ -13,6 +13,7 @@ import {
 } from "@/modules/agenda/service";
 import { getCatalogOverview } from "@/modules/catalog/service";
 import { listClients } from "@/modules/clients/service";
+import { ensureBillingAgendaHookRegistered } from "@/modules/billing/provider";
 import { ensureClinicalAlertProviderRegistered } from "@/modules/clinical-records/provider";
 import {
   addDaysToDateKey,
@@ -41,6 +42,7 @@ export default async function AgendaPage({
   searchParams: Promise<{ date?: string; range?: string; view?: string }>;
 }) {
   ensureClinicalAlertProviderRegistered();
+  ensureBillingAgendaHookRegistered();
 
   const { slug } = await params;
   const sp = await searchParams;
@@ -148,6 +150,7 @@ export default async function AgendaPage({
       hasClinicalRecords={enabledModules.effectiveEnabled.has(
         "CLINICAL_RECORDS"
       )}
+      hasBilling={enabledModules.effectiveEnabled.has("BILLING")}
       policy={{
         depositHoldHours: policy.depositHoldHours,
         cancelWindowHours: policy.cancelWindowHours,

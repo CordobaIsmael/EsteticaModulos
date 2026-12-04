@@ -100,6 +100,19 @@ export async function assertCanAccessSignedStorageKey(params: {
     );
   }
 
+  if (relativePath.startsWith("expenses/")) {
+    if (
+      auth.isSuperAdmin ||
+      auth.role === "OWNER" ||
+      auth.role === "RECEPTIONIST"
+    ) {
+      return;
+    }
+    throw new ForbiddenError(
+      "El rol PROFESSIONAL no tiene acceso a comprobantes de gastos."
+    );
+  }
+
   if (relativePath.startsWith("clinical/")) {
     const segments = relativePath.split("/");
     const clientId = segments[1];

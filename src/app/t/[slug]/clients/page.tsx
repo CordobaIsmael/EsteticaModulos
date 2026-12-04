@@ -6,6 +6,7 @@ import { ClientsDirectory } from "@/app/t/[slug]/clients/clients-directory";
 import { ForbiddenError, ModuleDisabledError } from "@/core/errors";
 import { getEnabledModulesForTenant, requireModule } from "@/core/modules/guards";
 import { requireTenantAccess } from "@/core/tenant/context";
+import { getClientWalletBalancesMap } from "@/modules/billing/service";
 import { listClients } from "@/modules/clients/service";
 import { Button } from "@/shared/ui/button";
 import {
@@ -74,13 +75,30 @@ export default async function ClientsPage({
     getEnabledModulesForTenant(access.tenant.id),
   ]);
 
+  const hasBilling = enabledModules.effectiveEnabled.has("BILLING");
+  const walletBalances: Record<string, number> = {};
+  if (hasBilling && clients.length > 0) {
+    const map = await getClientWalletBalancesMap(
+      access.tenant.id,
+      clients.map((c) => c.id)
+    );
+    for (const [k, v] of map.entries()) {
+      walletBalances[k] = v;
+    }
+  }
+
   return (
     <ClientsDirectory
       tenantSlug={access.tenant.slug}
+      currency={access.tenant.currency}
+      timezone={access.tenant.timezone}
+      role={access.role}
       clients={clients}
       hasClinicalRecords={enabledModules.effectiveEnabled.has(
         "CLINICAL_RECORDS"
       )}
+      hasBilling={hasBilling}
+      walletBalances={walletBalances}
     />
   );
 }
