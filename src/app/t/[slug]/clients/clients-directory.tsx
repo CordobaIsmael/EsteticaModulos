@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   FileHeart,
   Mail,
+  Package,
   Phone,
   Search,
   UserPlus,
@@ -20,6 +21,7 @@ import {
 } from "@/app/t/[slug]/billing/actions";
 import { saveClientAction } from "@/app/t/[slug]/clients/actions";
 import type { ClientDirectoryItem } from "@/modules/clients/service";
+import type { ClientPackSummaryDTO } from "@/modules/packs/service";
 import { formatDateTimeInTenantTz } from "@/shared/lib/date";
 import { formatCents } from "@/shared/lib/money";
 import { cn } from "@/shared/lib/utils";
@@ -47,7 +49,9 @@ export function ClientsDirectory({
   clients,
   hasClinicalRecords,
   hasBilling,
+  hasPacks = false,
   walletBalances,
+  activePacksByClient = {},
 }: {
   tenantSlug: string;
   currency: string;
@@ -56,7 +60,9 @@ export function ClientsDirectory({
   clients: ClientDirectoryItem[];
   hasClinicalRecords: boolean;
   hasBilling: boolean;
+  hasPacks?: boolean;
   walletBalances: Record<string, number>;
+  activePacksByClient?: Record<string, ClientPackSummaryDTO[]>;
 }) {
   const [search, setSearch] = useState("");
   const [isPending, startTransition] = useTransition();
@@ -302,6 +308,9 @@ export function ClientsDirectory({
             ) : (
               filtered.map((client) => {
                 const balanceCents = walletBalances[client.id] ?? 0;
+                const clientPacks = hasPacks
+                  ? activePacksByClient[client.id] ?? []
+                  : [];
                 return (
                   <Card key={client.id}>
                     <CardContent className="flex flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center">
@@ -319,6 +328,18 @@ export function ClientsDirectory({
                               Saldo: {formatCents(balanceCents, currency)}
                             </Badge>
                           ) : null}
+                          {clientPacks.map((pk) => (
+                            <Badge
+                              key={pk.id}
+                              variant="secondary"
+                              className="gap-1"
+                              title={`Pack activo · Vence: ${pk.expiresDateKey ?? "Sin vencimiento"}`}
+                            >
+                              <Package className="h-3 w-3 text-primary" />
+                              {pk.name}: {pk.remainingSessions}/{pk.totalSessions}{" "}
+                              disp.
+                            </Badge>
+                          ))}
                         </div>
                         <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                           <span className="inline-flex items-center gap-1 font-mono">

@@ -70,6 +70,13 @@ model Tenant {
   payments                  Payment[]
   clientWalletTransactions  ClientWalletTransaction[]
   expenses                  Expense[]
+  packTemplates             PackTemplate[]
+  clientPacks               ClientPack[]
+  packSessionConsumptions   PackSessionConsumption[]
+  giftCards                 GiftCard[]
+  giftCardRedemptions       GiftCardRedemption[]
+  consentTemplates          ConsentTemplate[]
+  consentRequests           ConsentRequest[]
 }
 
 model User {
@@ -82,22 +89,27 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  memberships               TenantMembership[]
-  sessions                  Session[]
-  auditLogs                 AuditLog[]
-  professionals             Professional[]
-  reviewedProfiles          ClientClinicalProfile[]   @relation("ClinicalProfileReviewer")
-  createdSessionRecords     SessionRecord[]           @relation("SessionRecordAuthor")
-  uploadedSessionPhotos     SessionPhoto[]            @relation("SessionPhotoUploader")
-  uploadedClientConsents    ClientConsent[]           @relation("ClientConsentUploader")
-  openedCashSessions        CashRegisterSession[]     @relation("CashSessionOpener")
-  closedCashSessions        CashRegisterSession[]     @relation("CashSessionCloser")
-  createdSales              Sale[]                    @relation("SaleCreator")
-  voidedSales               Sale[]                    @relation("SaleVoider")
-  recordedPayments          Payment[]                 @relation("PaymentRecorder")
-  createdWalletTransactions ClientWalletTransaction[] @relation("WalletTxCreator")
-  createdExpenses           Expense[]                 @relation("ExpenseCreator")
-  voidedExpenses            Expense[]                 @relation("ExpenseVoider")
+  memberships                 TenantMembership[]
+  sessions                    Session[]
+  auditLogs                   AuditLog[]
+  professionals               Professional[]
+  reviewedProfiles            ClientClinicalProfile[]   @relation("ClinicalProfileReviewer")
+  createdSessionRecords       SessionRecord[]           @relation("SessionRecordAuthor")
+  uploadedSessionPhotos       SessionPhoto[]            @relation("SessionPhotoUploader")
+  uploadedClientConsents      ClientConsent[]           @relation("ClientConsentUploader")
+  openedCashSessions          CashRegisterSession[]     @relation("CashSessionOpener")
+  closedCashSessions          CashRegisterSession[]     @relation("CashSessionCloser")
+  createdSales                Sale[]                    @relation("SaleCreator")
+  voidedSales                 Sale[]                    @relation("SaleVoider")
+  recordedPayments            Payment[]                 @relation("PaymentRecorder")
+  createdWalletTransactions   ClientWalletTransaction[] @relation("WalletTxCreator")
+  createdExpenses             Expense[]                 @relation("ExpenseCreator")
+  voidedExpenses              Expense[]                 @relation("ExpenseVoider")
+  recordedPackConsumptions    PackSessionConsumption[]  @relation("PackConsumptionRecorder")
+  reversedPackConsumptions    PackSessionConsumption[]  @relation("PackConsumptionReverser")
+  createdGiftCards            GiftCard[]                @relation("GiftCardCreator")
+  recordedGiftCardRedemptions GiftCardRedemption[]      @relation("GiftCardRedemptionRecorder")
+  createdConsentRequests      ConsentRequest[]          @relation("ConsentRequestCreator")
 }
 
 model Session {
@@ -200,8 +212,10 @@ model Professional {
   services         ServiceProfessional[]
   appointmentItems AppointmentItem[]
   waitlistEntries  WaitlistEntry[]
-  sessionRecords   SessionRecord[]
-  saleItems        SaleItem[]
+  sessionRecords          SessionRecord[]
+  saleItems               SaleItem[]
+  soldClientPacks         ClientPack[]             @relation("PackSeller")
+  performedPackSessions   PackSessionConsumption[] @relation("PackSessionPerformer")
 
   @@unique([tenantId, userId])
   @@index([tenantId, isActive])
@@ -311,6 +325,9 @@ model Service {
   waitlistEntries  WaitlistEntry[]
   sessionRecords   SessionRecord[]
   saleItems        SaleItem[]
+  packTemplates    PackTemplate[]
+  clientPacks      ClientPack[]
+  giftCards        GiftCard[]
 
   @@index([tenantId, isActive])
   @@index([tenantId, category])
@@ -372,15 +389,20 @@ model Client {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
-  tenant           Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  appointments     Appointment[]
-  waitlistEntries  WaitlistEntry[]
-  clinicalProfiles   ClientClinicalProfile[]
-  sessionRecords     SessionRecord[]
-  sessionPhotos      SessionPhoto[]
-  clientConsents     ClientConsent[]
-  sales              Sale[]
-  walletTransactions ClientWalletTransaction[]
+  tenant              Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointments        Appointment[]
+  waitlistEntries     WaitlistEntry[]
+  clinicalProfiles    ClientClinicalProfile[]
+  sessionRecords      SessionRecord[]
+  sessionPhotos       SessionPhoto[]
+  clientConsents      ClientConsent[]
+  sales               Sale[]
+  walletTransactions  ClientWalletTransaction[]
+  clientPacks         ClientPack[]
+  purchasedGiftCards  GiftCard[]                @relation("GiftCardPurchaserClient")
+  receivedGiftCards   GiftCard[]                @relation("GiftCardRecipientClient")
+  giftCardRedemptions GiftCardRedemption[]
+  consentRequests     ConsentRequest[]
 
   @@index([tenantId, phone])
   @@index([tenantId, lastName, firstName])
@@ -469,11 +491,12 @@ model Appointment {
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt
 
-  tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  client   Client            @relation(fields: [clientId], references: [id], onDelete: Restrict)
-  items    AppointmentItem[]
-  sales    Sale[]
-  payments Payment[]
+  tenant          Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client          Client            @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  items           AppointmentItem[]
+  sales           Sale[]
+  payments        Payment[]
+  consentRequests ConsentRequest[]
 
   @@index([tenantId, startsAt])
   @@index([tenantId, clientId, startsAt])
@@ -496,14 +519,15 @@ model AppointmentItem {
   createdAt      DateTime              @default(now())
   updatedAt      DateTime              @updatedAt
 
-  tenant         Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  appointment    Appointment                @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
-  service        Service                    @relation(fields: [serviceId], references: [id], onDelete: Restrict)
-  professional   Professional               @relation(fields: [professionalId], references: [id], onDelete: Restrict)
-  room           Room?                      @relation(fields: [roomId], references: [id], onDelete: Restrict)
-  equipments     AppointmentItemEquipment[]
-  sessionRecords SessionRecord[]
-  saleItems      SaleItem[]
+  tenant           Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointment      Appointment                @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  service          Service                    @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  professional     Professional               @relation(fields: [professionalId], references: [id], onDelete: Restrict)
+  room             Room?                      @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  equipments       AppointmentItemEquipment[]
+  sessionRecords   SessionRecord[]
+  saleItems        SaleItem[]
+  packConsumptions PackSessionConsumption[]
 
   @@index([tenantId, appointmentId])
   @@index([tenantId, startAt, endAt])
@@ -653,25 +677,93 @@ model SessionPhoto {
   @@index([tenantId, clientId, takenAt])
 }
 
-model ClientConsent {
-  id                String    @id @default(cuid())
+enum ConsentSource {
+  PAPER_UPLOAD
+  DIGITAL_SIGNATURE
+}
+
+enum ConsentRequestStatus {
+  PENDING
+  COMPLETED
+  EXPIRED
+  REVOKED
+}
+
+model ConsentTemplate {
+  id                String   @id @default(cuid())
   tenantId          String
-  clientId          String
   treatmentCategory String
   title             String
-  signedAt          DateTime
-  expiresAt         DateTime?
-  storageKey        String?
-  mimeType          String?
-  notes             String?
-  isRevoked         Boolean   @default(false)
-  uploadedByUserId  String
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  version           Int      @default(1)
+  bodyText          String
+  validityMonths    Int?
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
-  tenant         Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  client         Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  uploadedByUser User   @relation("ClientConsentUploader", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  consentRequests ConsentRequest[]
+  clientConsents  ClientConsent[]
+
+  @@index([tenantId, isActive, treatmentCategory])
+}
+
+model ConsentRequest {
+  id                String               @id @default(cuid())
+  tenantId          String
+  clientId          String
+  consentTemplateId String
+  appointmentId     String?
+  tokenHash         String               @unique
+  status            ConsentRequestStatus @default(PENDING)
+  expiresAt         DateTime
+  completedAt       DateTime?
+  createdByUserId   String
+  createdAt         DateTime             @default(now())
+
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client          Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  consentTemplate ConsentTemplate @relation(fields: [consentTemplateId], references: [id], onDelete: Restrict)
+  appointment     Appointment?    @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  createdByUser   User            @relation("ConsentRequestCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  clientConsent   ClientConsent?
+
+  @@index([tenantId, clientId, status])
+  @@index([tenantId, expiresAt])
+}
+
+model ClientConsent {
+  id                  String        @id @default(cuid())
+  tenantId            String
+  clientId            String
+  treatmentCategory   String
+  title               String
+  signedAt            DateTime
+  expiresAt           DateTime?
+  storageKey          String?
+  mimeType            String?
+  notes               String?
+  isRevoked           Boolean       @default(false)
+  uploadedByUserId    String
+  source              ConsentSource @default(PAPER_UPLOAD)
+  consentTemplateId   String?
+  templateVersion     Int?
+  signedTextSnapshot  String?
+  signatureStorageKey String?
+  signerFullName      String?
+  signerDocumentId    String?
+  signerIp            String?
+  signerUserAgent     String?
+  contentSha256       String?
+  consentRequestId    String?       @unique
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client          Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  uploadedByUser  User             @relation("ClientConsentUploader", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+  consentTemplate ConsentTemplate? @relation(fields: [consentTemplateId], references: [id], onDelete: SetNull)
+  consentRequest  ConsentRequest?  @relation(fields: [consentRequestId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, clientId, treatmentCategory])
 }
@@ -804,13 +896,16 @@ model Sale {
   voidedByUserId        String?
   voidReason            String?
 
-  tenant        Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  client        Client?      @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  appointment   Appointment? @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
-  createdByUser User         @relation("SaleCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  voidedByUser  User?        @relation("SaleVoider", fields: [voidedByUserId], references: [id], onDelete: SetNull)
-  items         SaleItem[]
-  payments      Payment[]
+  tenant              Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client              Client?              @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  appointment         Appointment?         @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  createdByUser       User                 @relation("SaleCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  voidedByUser        User?                @relation("SaleVoider", fields: [voidedByUserId], references: [id], onDelete: SetNull)
+  items               SaleItem[]
+  payments            Payment[]
+  clientPacks         ClientPack[]
+  giftCards           GiftCard[]
+  giftCardRedemptions GiftCardRedemption[]
 
   @@index([tenantId, createdAt])
   @@index([tenantId, status])
@@ -917,4 +1012,163 @@ model Expense {
 
   @@index([tenantId, spentAt])
   @@index([tenantId, cashRegisterSessionId])
+}
+
+// ============================================================================
+// FASE 2: PACKS (PAQUETES DE SESIONES PRORRATEADOS + GIFT CARDS / VOUCHERS)
+// ============================================================================
+
+enum ClientPackStatus {
+  ACTIVE
+  COMPLETED
+  EXPIRED
+  CANCELLED
+}
+
+enum GiftCardType {
+  MONETARY_AMOUNT
+  SPECIFIC_SERVICE
+}
+
+enum GiftCardStatus {
+  ACTIVE
+  REDEEMED
+  EXPIRED
+  VOIDED
+}
+
+model PackTemplate {
+  id            String   @id @default(cuid())
+  tenantId      String
+  name          String
+  serviceId     String
+  totalSessions Int
+  priceCents    BigInt
+  validityDays  Int?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  service     Service      @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  clientPacks ClientPack[]
+
+  @@index([tenantId, isActive])
+  @@index([tenantId, serviceId])
+}
+
+model ClientPack {
+  id                   String           @id @default(cuid())
+  tenantId             String
+  clientId             String
+  packTemplateId       String?
+  serviceId            String
+  name                 String
+  totalSessions        Int
+  usedSessions         Int              @default(0)
+  agreedTotalCents     BigInt
+  paidCents            BigInt           @default(0)
+  soldByProfessionalId String?
+  saleId               String?
+  purchasedAt          DateTime         @default(now())
+  expiresAt            DateTime?
+  status               ClientPackStatus @default(ACTIVE)
+  notes                String?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  tenant             Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client             Client                   @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  packTemplate       PackTemplate?            @relation(fields: [packTemplateId], references: [id], onDelete: SetNull)
+  service            Service                  @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  soldByProfessional Professional?            @relation("PackSeller", fields: [soldByProfessionalId], references: [id], onDelete: SetNull)
+  sale               Sale?                    @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  consumptions       PackSessionConsumption[]
+
+  @@index([tenantId, clientId, status])
+  @@index([tenantId, expiresAt])
+  @@index([tenantId, saleId])
+}
+
+model PackSessionConsumption {
+  id                        String    @id @default(cuid())
+  tenantId                  String
+  clientPackId              String
+  sessionNumber             Int
+  appointmentItemId         String?
+  performedByProfessionalId String?
+  allocatedValueCents       BigInt
+  consumedAt                DateTime  @default(now())
+  recordedByUserId          String
+  reversedAt                DateTime?
+  reversedByUserId          String?
+  reverseReason             String?
+
+  tenant                  Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  clientPack              ClientPack       @relation(fields: [clientPackId], references: [id], onDelete: Cascade)
+  appointmentItem         AppointmentItem? @relation(fields: [appointmentItemId], references: [id], onDelete: SetNull)
+  performedByProfessional Professional?    @relation("PackSessionPerformer", fields: [performedByProfessionalId], references: [id], onDelete: SetNull)
+  recordedByUser          User             @relation("PackConsumptionRecorder", fields: [recordedByUserId], references: [id], onDelete: Restrict)
+  reversedByUser          User?            @relation("PackConsumptionReverser", fields: [reversedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, appointmentItemId])
+  @@index([tenantId, clientPackId, sessionNumber])
+}
+
+model GiftCard {
+  id                  String         @id @default(cuid())
+  tenantId            String
+  code                String
+  type                GiftCardType
+  initialAmountCents  BigInt
+  remainingAmountCents BigInt
+  serviceId           String?
+  purchaserName       String
+  purchaserClientId   String?
+  recipientName       String
+  recipientPhone      String?
+  recipientClientId   String?
+  message             String?
+  expiresAt           DateTime?
+  status              GiftCardStatus @default(ACTIVE)
+  saleId              String?
+  createdByUserId     String
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  voidedAt            DateTime?
+  voidReason          String?
+
+  tenant          Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  service         Service?             @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  purchaserClient Client?              @relation("GiftCardPurchaserClient", fields: [purchaserClientId], references: [id], onDelete: SetNull)
+  recipientClient Client?              @relation("GiftCardRecipientClient", fields: [recipientClientId], references: [id], onDelete: SetNull)
+  sale            Sale?                @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  createdByUser   User                 @relation("GiftCardCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  redemptions     GiftCardRedemption[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, status])
+  @@index([tenantId, expiresAt])
+  @@index([tenantId, saleId])
+}
+
+model GiftCardRedemption {
+  id                 String    @id @default(cuid())
+  tenantId           String
+  giftCardId         String
+  saleId             String?
+  amountCents        BigInt
+  redeemedByClientId String?
+  redeemedAt         DateTime  @default(now())
+  recordedByUserId   String
+  reversedAt         DateTime?
+
+  tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  giftCard         GiftCard @relation(fields: [giftCardId], references: [id], onDelete: Cascade)
+  sale             Sale?    @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  redeemedByClient Client?  @relation(fields: [redeemedByClientId], references: [id], onDelete: SetNull)
+  recordedByUser   User     @relation("GiftCardRedemptionRecorder", fields: [recordedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, giftCardId])
+  @@index([tenantId, saleId])
 }

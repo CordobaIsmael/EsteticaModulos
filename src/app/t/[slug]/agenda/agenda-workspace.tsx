@@ -14,12 +14,14 @@ import {
   Clock,
   ExternalLink,
   FileHeart,
+  FileSignature,
   Link2,
   MessageCircle,
   Plus,
   Receipt,
   Settings,
   ShieldCheck,
+  Tablet,
   Trash2,
   Users,
   X,
@@ -37,6 +39,7 @@ import {
   updateAgendaPolicyAction,
   updateWaitlistStatusAction,
 } from "@/app/t/[slug]/agenda/actions";
+import { createConsentRequestAction } from "@/app/t/[slug]/clients/[clientId]/clinical/actions";
 import type {
   ReceptionAppointmentDTO,
   ReceptionAppointmentItemDTO,
@@ -140,6 +143,7 @@ export function AgendaWorkspace({
   waitlist,
   hasClinicalRecords,
   hasBilling,
+  consentTemplates = [],
   policy,
 }: {
   tenantSlug: string;
@@ -155,6 +159,11 @@ export function AgendaWorkspace({
   waitlist: WaitlistRow[];
   hasClinicalRecords: boolean;
   hasBilling: boolean;
+  consentTemplates?: Array<{
+    id: string;
+    title: string;
+    treatmentCategory: string;
+  }>;
   policy: AgendaPolicyDTO;
 }) {
   const router = useRouter();
@@ -167,6 +176,14 @@ export function AgendaWorkspace({
   const [waitlistAlertMatches, setWaitlistAlertMatches] = useState<
     WaitlistMatchDTO[]
   >([]);
+  const [detailConsentTemplateId, setDetailConsentTemplateId] = useState(
+    consentTemplates[0]?.id ?? ""
+  );
+  const [detailConsentLink, setDetailConsentLink] = useState<{
+    publicPath: string;
+    whatsappUrl: string | null;
+    templateTitle: string;
+  } | null>(null);
 
   // New Visit Modal state
   const [showNewModal, setShowNewModal] = useState(false);
@@ -726,6 +743,17 @@ export function AgendaWorkspace({
                                 <Link2 className="h-3 w-3" />
                                 {item.sortOrder + 1}/{item.totalItemsInVisit} ·
                                 Combo con {item.otherServiceNames.join(", ")}
+                              </div>
+                            ) : null}
+
+                            {item.packBadge ? (
+                              <div className="mt-1.5">
+                                <Badge
+                                  variant="secondary"
+                                  className="text-[10px]"
+                                >
+                                  {item.packBadge.label}
+                                </Badge>
                               </div>
                             ) : null}
 
@@ -1437,7 +1465,10 @@ export function AgendaWorkspace({
                 type="button"
                 variant="ghost"
                 size="icon"
-                onClick={() => setSelectedApptId(null)}
+                onClick={() => {
+                  setSelectedApptId(null);
+                  setDetailConsentLink(null);
+                }}
               >
                 <X className="h-4 w-4" />
               </Button>
@@ -1469,11 +1500,108 @@ export function AgendaWorkspace({
                           ? ` · ${it.equipmentNames.join(", ")}`
                           : ""}
                       </span>
+                      {it.packBadge ? (
+                        <Badge variant="secondary" className="ml-2 text-[10px]">
+                          {it.packBadge.label}
+                        </Badge>
+                      ) : null}
                     </div>
                     <Badge variant="outline">{it.itemStatus}</Badge>
                   </div>
                 ))}
               </div>
+
+              {/* Consentimiento Digital rápido desde Agenda */}
+              {hasClinicalRecords && consentTemplates.length > 0 ? (
+                <div className="space-y-2 rounded-lg border border-primary/25 bg-primary/5 p-3 text-xs">
+                  <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                    <FileSignature className="h-3.5 w-3.5 text-primary" />
+                    Consentimiento Informado Digital (WhatsApp / Tablet)
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <select
+                      value={detailConsentTemplateId}
+                      onChange={(e) =>
+                        setDetailConsentTemplateId(e.target.value)
+                      }
+                      className="h-8 min-w-[200px] flex-1 rounded-md border border-input bg-background px-2 text-xs"
+                    >
+                      {consentTemplates.map((tpl) => (
+                        <option key={tpl.id} value={tpl.id}>
+                          {tpl.title} ({tpl.treatmentCategory})
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={isPending || !detailConsentTemplateId}
+                      onClick={() => {
+                        startTransition(async () => {
+                          const res = await createConsentRequestAction(
+                            tenantSlug,
+                            {
+                              clientId: selectedAppt.client.id,
+                              consentTemplateId: detailConsentTemplateId,
+                              appointmentId: selectedAppt.id,
+                            }
+                          );
+                          if (res.ok && res.data) {
+                            setDetailConsentLink({
+                              publicPath: res.data.publicPath,
+                              whatsappUrl: res.data.whatsappUrl,
+                              templateTitle: res.data.templateTitle,
+                            });
+                            setFeedback({
+                              type: "ok",
+                              text: res.message ?? "Link generado.",
+                            });
+                          } else {
+                            setFeedback({
+                              type: "error",
+                              text: res.error ?? "No se pudo generar el link.",
+                            });
+                          }
+                        });
+                      }}
+                    >
+                      Generar link único
+                    </Button>
+                  </div>
+                  {detailConsentLink ? (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {detailConsentLink.whatsappUrl ? (
+                        <Button
+                          asChild
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-emerald-700"
+                        >
+                          <a
+                            href={detailConsentLink.whatsappUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            <MessageCircle className="mr-1 h-3.5 w-3.5" />
+                            Enviar link por WhatsApp
+                          </a>
+                        </Button>
+                      ) : null}
+                      <Button asChild size="sm" className="h-7">
+                        <a
+                          href={detailConsentLink.publicPath}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <Tablet className="mr-1 h-3.5 w-3.5" />
+                          Firmar en tablet
+                        </a>
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
 
               {/* Deposit summary & confirmation */}
               <div className="rounded-lg border border-border bg-background p-3.5 text-xs space-y-2.5">

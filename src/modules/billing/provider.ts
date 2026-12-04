@@ -1,9 +1,15 @@
 import { recordAuditLog } from "@/core/audit/service";
+import { AppError, ValidationError } from "@/core/errors";
 import {
   registerBillingAgendaHookProvider,
+  registerBillingPacksBridgeProvider,
   type BillingAgendaHookProvider,
+  type BillingPacksBridgeProvider,
 } from "@/core/modules/contracts";
-import { getClientWalletBalance } from "@/modules/billing/service";
+import {
+  getClientWalletBalance,
+  processPaymentLinesInTx,
+} from "@/modules/billing/service";
 import { bigintCentsToSafeNumber } from "@/shared/lib/money";
 
 /**
@@ -123,11 +129,188 @@ export const billingAgendaHookProvider: BillingAgendaHookProvider = {
   },
 };
 
+/**
+ * Puente desacoplado PACKS -> BILLING para emitir ventas de Packs y Gift Cards en Caja
+ * con cobros combinados, descuentos/recargos y saldo a favor.
+ */
+export const billingPacksBridgeProvider: BillingPacksBridgeProvider = {
+  async createPackOrVoucherSaleInTx(params, tx) {
+    const discountCents =
+      params.listPriceCents > params.agreedTotalCents
+        ? params.listPriceCents - params.agreedTotalCents
+        : 0n;
+
+    const openSession = await tx.cashRegisterSession.findFirst({
+      where: { tenantId: params.tenantId, status: "OPEN" },
+      select: { id: true },
+    });
+
+    const sale = await tx.sale.create({
+      data: {
+        tenantId: params.tenantId,
+        clientId: params.clientId,
+        appointmentId: null,
+        status: "OPEN",
+        listSubtotalCents: params.listPriceCents,
+        manualDiscountCents: 0n,
+        netSubtotalCents: params.agreedTotalCents,
+        appliedDepositCents: 0n,
+        totalPaidAppliedCents: 0n,
+        totalCollectedCents: 0n,
+        balanceDueCents: params.agreedTotalCents,
+        notes: params.notes,
+        createdByUserId: params.actorUserId,
+        items: {
+          create: [
+            {
+              tenantId: params.tenantId,
+              itemType: params.itemType,
+              appointmentItemId: null,
+              serviceId: params.serviceId,
+              professionalId: params.professionalId,
+              productId: null,
+              description: params.description,
+              quantity: 1,
+              unitListPriceCents: params.listPriceCents,
+              discountCents,
+              netTotalCents: params.agreedTotalCents,
+            },
+          ],
+        },
+      },
+    });
+
+    const { totalAppliedNewCents, totalCollectedNewCents } =
+      await processPaymentLinesInTx({
+        tx,
+        tenantId: params.tenantId,
+        saleId: sale.id,
+        clientId: params.clientId,
+        remainingBalanceCents: params.agreedTotalCents,
+        paymentLines: params.payments,
+        openCashSessionId: openSession?.id ?? null,
+        actorUserId: params.actorUserId,
+        paidAt: params.paidAt,
+      });
+
+    const balanceDue = params.agreedTotalCents - totalAppliedNewCents;
+    const status =
+      balanceDue === 0n
+        ? "PAID"
+        : totalAppliedNewCents > 0n
+          ? "PARTIALLY_PAID"
+          : "OPEN";
+
+    await tx.sale.update({
+      where: { id: sale.id },
+      data: {
+        totalPaidAppliedCents: totalAppliedNewCents,
+        totalCollectedCents: totalCollectedNewCents,
+        balanceDueCents: balanceDue,
+        status,
+      },
+    });
+
+    await recordAuditLog(
+      {
+        tenantId: params.tenantId,
+        userId: params.actorUserId,
+        action: "SALE_CREATED",
+        entity: "Sale",
+        entityId: sale.id,
+        metadata: {
+          itemType: params.itemType,
+          netSubtotalCents: bigintCentsToSafeNumber(params.agreedTotalCents),
+          totalPaidAppliedCents: bigintCentsToSafeNumber(totalAppliedNewCents),
+          totalCollectedCents: bigintCentsToSafeNumber(totalCollectedNewCents),
+          status,
+        },
+      },
+      tx
+    );
+
+    return {
+      saleId: sale.id,
+      totalPaidAppliedCents: totalAppliedNewCents,
+      totalCollectedCents: totalCollectedNewCents,
+    };
+  },
+
+  async addPaymentToPackSaleInTx(params, tx) {
+    const sale = await tx.sale.findFirst({
+      where: { id: params.saleId, tenantId: params.tenantId },
+    });
+    if (!sale) {
+      throw new AppError("Venta del pack no encontrada.", 404, "NOT_FOUND");
+    }
+    if (sale.status === "VOIDED" || sale.status === "PAID") {
+      throw new ValidationError(
+        "La venta asociada al pack ya está pagada o anulada."
+      );
+    }
+
+    const openSession = await tx.cashRegisterSession.findFirst({
+      where: { tenantId: params.tenantId, status: "OPEN" },
+      select: { id: true },
+    });
+
+    const { totalAppliedNewCents, totalCollectedNewCents } =
+      await processPaymentLinesInTx({
+        tx,
+        tenantId: params.tenantId,
+        saleId: sale.id,
+        clientId: sale.clientId,
+        remainingBalanceCents: sale.balanceDueCents,
+        paymentLines: params.payments,
+        openCashSessionId: openSession?.id ?? null,
+        actorUserId: params.actorUserId,
+        paidAt: params.paidAt,
+      });
+
+    const nextBalance = sale.balanceDueCents - totalAppliedNewCents;
+    const nextStatus = nextBalance === 0n ? "PAID" : "PARTIALLY_PAID";
+
+    await tx.sale.update({
+      where: { id: sale.id },
+      data: {
+        totalPaidAppliedCents: sale.totalPaidAppliedCents + totalAppliedNewCents,
+        totalCollectedCents: sale.totalCollectedCents + totalCollectedNewCents,
+        balanceDueCents: nextBalance,
+        status: nextStatus,
+      },
+    });
+
+    await recordAuditLog(
+      {
+        tenantId: params.tenantId,
+        userId: params.actorUserId,
+        action: "SALE_PAYMENT_ADDED",
+        entity: "Sale",
+        entityId: sale.id,
+        metadata: {
+          appliedCents: bigintCentsToSafeNumber(totalAppliedNewCents),
+          collectedCents: bigintCentsToSafeNumber(totalCollectedNewCents),
+          status: nextStatus,
+        },
+      },
+      tx
+    );
+
+    return {
+      addedAppliedCents: totalAppliedNewCents,
+      addedCollectedCents: totalCollectedNewCents,
+    };
+  },
+};
+
 let initialized = false;
 
 export function ensureBillingAgendaHookRegistered(): void {
   if (!initialized) {
     registerBillingAgendaHookProvider(billingAgendaHookProvider);
+    registerBillingPacksBridgeProvider(billingPacksBridgeProvider);
     initialized = true;
   }
 }
+
+export const ensureBillingProvidersRegistered = ensureBillingAgendaHookRegistered;

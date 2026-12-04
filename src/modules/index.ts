@@ -12,4 +12,5 @@ export const MOUNTED_MODULES: readonly MountedModuleManifest[] = [
   { key: "AGENDA", phase: "1A", mounted: true },
   { key: "CLINICAL_RECORDS", phase: "1B", mounted: true },
   { key: "BILLING", phase: "1C", mounted: true },
+  { key: "PACKS", phase: "2", mounted: true },
 ];

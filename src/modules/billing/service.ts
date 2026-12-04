@@ -9,6 +9,13 @@ import type {
 import { recordAuditLog } from "@/core/audit/service";
 import { prisma } from "@/core/db/prisma";
 import { AppError, ForbiddenError, ValidationError } from "@/core/errors";
+import {
+  consumePackForAppointmentItemInTx,
+  getActivePackCoverageForAppointmentItems,
+  redeemGiftCardForSalePaymentInTx,
+  reverseGiftCardRedemptionsForSaleInTx,
+  syncPackPaidCentsForSaleInTx,
+} from "@/core/modules/contracts";
 import { getStorageProvider } from "@/core/storage";
 import { validateProofFile } from "@/core/storage/validation";
 import {
@@ -703,7 +710,7 @@ export async function getBillingRangeReport(params: {
 // SALES & COMBINED PAYMENTS (NO DUPLICAR SEÑAS EN CAJA)
 // ============================================================================
 
-async function processPaymentLinesInTx(params: {
+export async function processPaymentLinesInTx(params: {
   tx: Prisma.TransactionClient;
   tenantId: string;
   saleId: string;
@@ -714,6 +721,7 @@ async function processPaymentLinesInTx(params: {
     appliedToDebtCents: number;
     adjustmentBps?: number;
     reference?: string | null;
+    voucherCode?: string | null;
   }>;
   openCashSessionId: string | null;
   actorUserId: string;
@@ -776,6 +784,8 @@ async function processPaymentLinesInTx(params: {
       adjustmentBps: requestedBps,
     });
 
+    let resolvedReference = line.reference ?? null;
+
     if (line.paymentMethod === "CLIENT_CREDIT") {
       if (!clientId) {
         throw new ValidationError(
@@ -803,6 +813,23 @@ async function processPaymentLinesInTx(params: {
           createdByUserId: actorUserId,
         },
       });
+    } else if (line.paymentMethod === "VOUCHER") {
+      const codeCandidate = line.voucherCode ?? line.reference ?? "";
+      const redeemed = await redeemGiftCardForSalePaymentInTx(
+        {
+          tenantId,
+          code: codeCandidate,
+          amountCents: appliedCents,
+          saleId,
+          redeemedByClientId: clientId,
+          actorUserId,
+          now: paidAt,
+        },
+        tx
+      );
+      if (redeemed) {
+        resolvedReference = redeemed.code;
+      }
     }
 
     await tx.payment.create({
@@ -817,7 +844,7 @@ async function processPaymentLinesInTx(params: {
         adjustmentBps: computed.adjustmentBps,
         adjustmentCents: computed.adjustmentCents,
         collectedAmountCents: computed.collectedAmountCents,
-        reference: line.reference ?? null,
+        reference: resolvedReference,
         paidAt,
         recordedByUserId: actorUserId,
       },
@@ -858,7 +885,7 @@ export async function createSaleWithPayments(params: {
       netTotalCents: bigint;
     }> = [];
 
-    // 1. Si cobra una visita de Agenda, pre-cargar sus AppointmentItem activos y su seña
+    // 1. Si cobra una visita de Agenda, pre-cargar sus AppointmentItem activos, coberturas de Pack y su seña
     if (data.appointmentId) {
       const existingSale = await tx.sale.findFirst({
         where: {
@@ -892,19 +919,58 @@ export async function createSaleWithPayments(params: {
 
       resolvedClientId = appt.clientId;
 
+      const existingCoverages = await getActivePackCoverageForAppointmentItems(
+        params.tenantId,
+        appt.items.map((it) => it.id),
+        tx
+      );
+
       for (const item of appt.items) {
-        saleItemCreates.push({
-          itemType: "SERVICE",
-          appointmentItemId: item.id,
-          serviceId: item.serviceId,
-          professionalId: item.professionalId,
-          productId: null,
-          description: item.service.name,
-          quantity: 1,
-          unitListPriceCents: item.listPriceCents,
-          discountCents: 0n,
-          netTotalCents: item.listPriceCents,
-        });
+        let coverage = existingCoverages.get(item.id) ?? null;
+
+        if (!coverage && data.packCoverages[item.id]) {
+          coverage = await consumePackForAppointmentItemInTx(
+            {
+              tenantId: params.tenantId,
+              clientId: appt.clientId,
+              clientPackId: data.packCoverages[item.id]!,
+              appointmentItemId: item.id,
+              serviceId: item.serviceId,
+              performedByProfessionalId: item.professionalId,
+              actorUserId: params.actorUserId,
+              now: paidAt,
+            },
+            tx
+          );
+        }
+
+        if (coverage) {
+          saleItemCreates.push({
+            itemType: "SERVICE",
+            appointmentItemId: item.id,
+            serviceId: item.serviceId,
+            professionalId: item.professionalId,
+            productId: null,
+            description: `${item.service.name} (Pack · Sesión ${coverage.sessionNumber} de ${coverage.totalSessions})`,
+            quantity: 1,
+            unitListPriceCents: 0n,
+            discountCents: 0n,
+            netTotalCents: 0n,
+          });
+        } else {
+          saleItemCreates.push({
+            itemType: "SERVICE",
+            appointmentItemId: item.id,
+            serviceId: item.serviceId,
+            professionalId: item.professionalId,
+            productId: null,
+            description: item.service.name,
+            quantity: 1,
+            unitListPriceCents: item.listPriceCents,
+            discountCents: 0n,
+            netTotalCents: item.listPriceCents,
+          });
+        }
       }
 
       if (
@@ -1150,6 +1216,15 @@ export async function addPaymentToSale(params: {
       include: { items: true, payments: true },
     });
 
+    await syncPackPaidCentsForSaleInTx(
+      {
+        tenantId: params.tenantId,
+        saleId: sale.id,
+        deltaAppliedCents: totalAppliedNewCents,
+      },
+      tx
+    );
+
     await recordAuditLog(
       {
         tenantId: params.tenantId,
@@ -1225,6 +1300,28 @@ export async function voidSale(params: {
         },
       });
     }
+
+    // Revertir canjes de Gift Card / Voucher si existieran (contrato desacoplado PACKS)
+    await reverseGiftCardRedemptionsForSaleInTx(
+      {
+        tenantId: params.tenantId,
+        saleId: sale.id,
+        actorUserId: params.actorUserId,
+        reason,
+      },
+      tx
+    );
+
+    // Sincronizar paidCents de packs vinculados a esta venta anulada
+    await syncPackPaidCentsForSaleInTx(
+      {
+        tenantId: params.tenantId,
+        saleId: sale.id,
+        deltaAppliedCents: 0n,
+        isVoided: true,
+      },
+      tx
+    );
 
     // Si había aplicado una seña, devolver el estado de la seña a PAID
     if (sale.appointmentId && sale.appliedDepositCents > 0n) {
@@ -1475,10 +1572,16 @@ export async function getBillingWorkspaceData(params: {
     : null;
 
   const clientIds = clients.map((c) => c.id);
-  const walletMap = await getClientWalletBalancesMap(
-    params.tenantId,
-    clientIds
+  const allPendingItemIds = pendingAppointments.flatMap((a) =>
+    a.items.map((it) => it.id)
   );
+  const [walletMap, packCoverageMap] = await Promise.all([
+    getClientWalletBalancesMap(params.tenantId, clientIds),
+    getActivePackCoverageForAppointmentItems(
+      params.tenantId,
+      allPendingItemIds
+    ),
+  ]);
 
   const storage = getStorageProvider();
   const expenseDtos = await Promise.all(
@@ -1589,14 +1692,25 @@ export async function getBillingWorkspaceData(params: {
         a.depositStatus === "PAID" || a.depositStatus === "TRANSFERRED"
           ? bigintCentsToSafeNumber(a.paidDepositCents)
           : 0,
-      items: a.items.map((it) => ({
-        id: it.id,
-        serviceId: it.service.id,
-        serviceName: it.service.name,
-        professionalId: it.professional.id,
-        professionalName: it.professional.name,
-        listPriceCents: bigintCentsToSafeNumber(it.listPriceCents),
-      })),
+      items: a.items.map((it) => {
+        const cov = packCoverageMap.get(it.id);
+        return {
+          id: it.id,
+          serviceId: it.service.id,
+          serviceName: it.service.name,
+          professionalId: it.professional.id,
+          professionalName: it.professional.name,
+          listPriceCents: bigintCentsToSafeNumber(it.listPriceCents),
+          packCoverage: cov
+            ? {
+                clientPackId: cov.clientPackId,
+                packName: cov.packName,
+                sessionNumber: cov.sessionNumber,
+                totalSessions: cov.totalSessions,
+              }
+            : null,
+        };
+      }),
     })),
     clients: clients.map((c) => ({
       id: c.id,

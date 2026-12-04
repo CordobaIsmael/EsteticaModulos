@@ -14,7 +14,9 @@ import {
 import { getCatalogOverview } from "@/modules/catalog/service";
 import { listClients } from "@/modules/clients/service";
 import { ensureBillingAgendaHookRegistered } from "@/modules/billing/provider";
+import { listConsentTemplates } from "@/modules/clinical-records/consents-digital";
 import { ensureClinicalAlertProviderRegistered } from "@/modules/clinical-records/provider";
+import { ensurePacksProvidersRegistered } from "@/modules/packs/provider";
 import {
   addDaysToDateKey,
   getTenantDateKey,
@@ -43,6 +45,7 @@ export default async function AgendaPage({
 }) {
   ensureClinicalAlertProviderRegistered();
   ensureBillingAgendaHookRegistered();
+  ensurePacksProvidersRegistered();
 
   const { slug } = await params;
   const sp = await searchParams;
@@ -134,6 +137,15 @@ export default async function AgendaPage({
       getEnabledModulesForTenant(access.tenant.id),
     ]);
 
+  const hasClinicalRecords =
+    enabledModules.effectiveEnabled.has("CLINICAL_RECORDS");
+  const consentTemplates = hasClinicalRecords
+    ? await listConsentTemplates({
+        tenantId: access.tenant.id,
+        onlyActive: true,
+      })
+    : [];
+
   return (
     <AgendaWorkspace
       tenantSlug={access.tenant.slug}
@@ -147,10 +159,13 @@ export default async function AgendaPage({
       catalog={catalog}
       clients={clients}
       waitlist={waitlist}
-      hasClinicalRecords={enabledModules.effectiveEnabled.has(
-        "CLINICAL_RECORDS"
-      )}
+      hasClinicalRecords={hasClinicalRecords}
       hasBilling={enabledModules.effectiveEnabled.has("BILLING")}
+      consentTemplates={consentTemplates.map((t) => ({
+        id: t.id,
+        title: t.title,
+        treatmentCategory: t.treatmentCategory,
+      }))}
       policy={{
         depositHoldHours: policy.depositHoldHours,
         cancelWindowHours: policy.cancelWindowHours,

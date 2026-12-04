@@ -159,3 +159,363 @@ export async function notifyBillingDepositConvertedToCredit(
     tx
   );
 }
+
+// ============================================================================
+// CONTRATOS DESACOPLADOS PACKS <-> BILLING y PACKS <-> AGENDA (Fase 2)
+// ============================================================================
+
+async function isModuleEnabledInTx(
+  tenantId: string,
+  moduleKey: "PACKS" | "BILLING",
+  tx: Prisma.TransactionClient
+): Promise<boolean> {
+  const rows = await tx.tenantModule.findMany({
+    where: { tenantId, enabled: true },
+    select: { moduleKey: true },
+  });
+  const enabledSet = new Set(rows.map((r) => r.moduleKey));
+  return isModuleEffectivelyEnabled(moduleKey, enabledSet);
+}
+
+export interface PackCoverageInfo {
+  consumptionId: string;
+  clientPackId: string;
+  packName: string;
+  sessionNumber: number;
+  totalSessions: number;
+  allocatedValueCents: bigint;
+}
+
+export interface PacksBillingHookProvider {
+  getActivePackCoverageForAppointmentItems(
+    tenantId: string,
+    appointmentItemIds: readonly string[],
+    tx?: Prisma.TransactionClient
+  ): Promise<Map<string, PackCoverageInfo>>;
+
+  consumePackForAppointmentItemInTx(
+    params: {
+      tenantId: string;
+      clientId: string;
+      clientPackId: string;
+      appointmentItemId: string;
+      serviceId: string;
+      performedByProfessionalId?: string | null;
+      actorUserId: string;
+      now: Date;
+    },
+    tx: Prisma.TransactionClient
+  ): Promise<PackCoverageInfo>;
+
+  redeemGiftCardInTx(
+    params: {
+      tenantId: string;
+      code: string;
+      amountCents: bigint;
+      saleId: string;
+      redeemedByClientId: string | null;
+      actorUserId: string;
+      now: Date;
+    },
+    tx: Prisma.TransactionClient
+  ): Promise<{ giftCardId: string; code: string; remainingAmountCents: bigint }>;
+
+  reverseGiftCardRedemptionsForSaleInTx(
+    params: {
+      tenantId: string;
+      saleId: string;
+      actorUserId: string;
+      reason: string;
+    },
+    tx: Prisma.TransactionClient
+  ): Promise<void>;
+
+  syncPackPaidCentsForSaleInTx(
+    params: {
+      tenantId: string;
+      saleId: string;
+      deltaAppliedCents: bigint;
+      isVoided?: boolean;
+    },
+    tx: Prisma.TransactionClient
+  ): Promise<void>;
+}
+
+let registeredPacksBillingHookProvider: PacksBillingHookProvider | null = null;
+
+export function registerPacksBillingHookProvider(
+  provider: PacksBillingHookProvider | null
+): void {
+  registeredPacksBillingHookProvider = provider;
+}
+
+export async function getActivePackCoverageForAppointmentItems(
+  tenantId: string,
+  appointmentItemIds: readonly string[],
+  tx?: Prisma.TransactionClient
+): Promise<Map<string, PackCoverageInfo>> {
+  if (!registeredPacksBillingHookProvider || appointmentItemIds.length === 0) {
+    return new Map();
+  }
+  const enabled = tx
+    ? await isModuleEnabledInTx(tenantId, "PACKS", tx)
+    : isModuleEffectivelyEnabled(
+        "PACKS",
+        (await getEnabledModulesForTenant(tenantId)).rawEnabled
+      );
+  if (!enabled) return new Map();
+
+  return registeredPacksBillingHookProvider.getActivePackCoverageForAppointmentItems(
+    tenantId,
+    appointmentItemIds,
+    tx
+  );
+}
+
+export async function consumePackForAppointmentItemInTx(
+  params: {
+    tenantId: string;
+    clientId: string;
+    clientPackId: string;
+    appointmentItemId: string;
+    serviceId: string;
+    performedByProfessionalId?: string | null;
+    actorUserId: string;
+    now: Date;
+  },
+  tx: Prisma.TransactionClient
+): Promise<PackCoverageInfo | null> {
+  if (!registeredPacksBillingHookProvider) return null;
+  if (!(await isModuleEnabledInTx(params.tenantId, "PACKS", tx))) return null;
+  return registeredPacksBillingHookProvider.consumePackForAppointmentItemInTx(
+    params,
+    tx
+  );
+}
+
+export async function redeemGiftCardForSalePaymentInTx(
+  params: {
+    tenantId: string;
+    code: string;
+    amountCents: bigint;
+    saleId: string;
+    redeemedByClientId: string | null;
+    actorUserId: string;
+    now: Date;
+  },
+  tx: Prisma.TransactionClient
+): Promise<{ giftCardId: string; code: string; remainingAmountCents: bigint } | null> {
+  if (!registeredPacksBillingHookProvider) return null;
+  if (!(await isModuleEnabledInTx(params.tenantId, "PACKS", tx))) return null;
+  return registeredPacksBillingHookProvider.redeemGiftCardInTx(params, tx);
+}
+
+export async function reverseGiftCardRedemptionsForSaleInTx(
+  params: {
+    tenantId: string;
+    saleId: string;
+    actorUserId: string;
+    reason: string;
+  },
+  tx: Prisma.TransactionClient
+): Promise<void> {
+  if (!registeredPacksBillingHookProvider) return;
+  if (!(await isModuleEnabledInTx(params.tenantId, "PACKS", tx))) return;
+  await registeredPacksBillingHookProvider.reverseGiftCardRedemptionsForSaleInTx(
+    params,
+    tx
+  );
+}
+
+export async function syncPackPaidCentsForSaleInTx(
+  params: {
+    tenantId: string;
+    saleId: string;
+    deltaAppliedCents: bigint;
+    isVoided?: boolean;
+  },
+  tx: Prisma.TransactionClient
+): Promise<void> {
+  if (!registeredPacksBillingHookProvider) return;
+  if (!(await isModuleEnabledInTx(params.tenantId, "PACKS", tx))) return;
+  await registeredPacksBillingHookProvider.syncPackPaidCentsForSaleInTx(
+    params,
+    tx
+  );
+}
+
+export interface PackAgendaBadge {
+  consumptionId: string;
+  clientPackId: string;
+  label: string;
+  sessionNumber: number;
+  totalSessions: number;
+}
+
+export interface PacksAgendaHookProvider {
+  getPackBadgesByAppointmentItemIds(
+    tenantId: string,
+    appointmentItemIds: readonly string[]
+  ): Promise<Map<string, PackAgendaBadge>>;
+
+  reversePackConsumptionsOnCancelInTimeInTx(
+    params: {
+      tenantId: string;
+      appointmentItemIds: readonly string[];
+      actorUserId: string;
+      reason: string;
+    },
+    tx: Prisma.TransactionClient
+  ): Promise<void>;
+}
+
+let registeredPacksAgendaHookProvider: PacksAgendaHookProvider | null = null;
+
+export function registerPacksAgendaHookProvider(
+  provider: PacksAgendaHookProvider | null
+): void {
+  registeredPacksAgendaHookProvider = provider;
+}
+
+export async function getPackBadgesForAppointmentItems(
+  tenantId: string,
+  appointmentItemIds: readonly string[]
+): Promise<Map<string, PackAgendaBadge>> {
+  if (!registeredPacksAgendaHookProvider || appointmentItemIds.length === 0) {
+    return new Map();
+  }
+  const { rawEnabled } = await getEnabledModulesForTenant(tenantId);
+  if (!isModuleEffectivelyEnabled("PACKS", rawEnabled)) {
+    return new Map();
+  }
+  return registeredPacksAgendaHookProvider.getPackBadgesByAppointmentItemIds(
+    tenantId,
+    appointmentItemIds
+  );
+}
+
+export async function notifyPacksAppointmentCancelledInTime(
+  params: {
+    tenantId: string;
+    appointmentItemIds: readonly string[];
+    actorUserId: string;
+    reason: string;
+  },
+  tx: Prisma.TransactionClient
+): Promise<void> {
+  if (
+    !registeredPacksAgendaHookProvider ||
+    params.appointmentItemIds.length === 0
+  ) {
+    return;
+  }
+  if (!(await isModuleEnabledInTx(params.tenantId, "PACKS", tx))) return;
+  await registeredPacksAgendaHookProvider.reversePackConsumptionsOnCancelInTimeInTx(
+    params,
+    tx
+  );
+}
+
+export interface PackBillingPaymentInput {
+  paymentMethod: PaymentMethodCode;
+  appliedToDebtCents: number;
+  adjustmentBps?: number;
+  reference?: string | null;
+}
+
+export interface BillingPacksBridgeProvider {
+  createPackOrVoucherSaleInTx(
+    params: {
+      tenantId: string;
+      clientId: string | null;
+      itemType: "PACK" | "VOUCHER";
+      serviceId: string | null;
+      professionalId: string | null;
+      description: string;
+      listPriceCents: bigint;
+      agreedTotalCents: bigint;
+      payments: PackBillingPaymentInput[];
+      notes: string | null;
+      actorUserId: string;
+      paidAt: Date;
+    },
+    tx: Prisma.TransactionClient
+  ): Promise<{
+    saleId: string;
+    totalPaidAppliedCents: bigint;
+    totalCollectedCents: bigint;
+  }>;
+
+  addPaymentToPackSaleInTx(
+    params: {
+      tenantId: string;
+      saleId: string;
+      payments: PackBillingPaymentInput[];
+      actorUserId: string;
+      paidAt: Date;
+    },
+    tx: Prisma.TransactionClient
+  ): Promise<{
+    addedAppliedCents: bigint;
+    addedCollectedCents: bigint;
+  }>;
+}
+
+let registeredBillingPacksBridgeProvider: BillingPacksBridgeProvider | null =
+  null;
+
+export function registerBillingPacksBridgeProvider(
+  provider: BillingPacksBridgeProvider | null
+): void {
+  registeredBillingPacksBridgeProvider = provider;
+}
+
+export async function createBillingSaleForPackOrVoucherInTx(
+  params: {
+    tenantId: string;
+    clientId: string | null;
+    itemType: "PACK" | "VOUCHER";
+    serviceId: string | null;
+    professionalId: string | null;
+    description: string;
+    listPriceCents: bigint;
+    agreedTotalCents: bigint;
+    payments: PackBillingPaymentInput[];
+    notes: string | null;
+    actorUserId: string;
+    paidAt: Date;
+  },
+  tx: Prisma.TransactionClient
+): Promise<{
+  saleId: string;
+  totalPaidAppliedCents: bigint;
+  totalCollectedCents: bigint;
+} | null> {
+  if (!registeredBillingPacksBridgeProvider) return null;
+  if (!(await isModuleEnabledInTx(params.tenantId, "BILLING", tx))) return null;
+  return registeredBillingPacksBridgeProvider.createPackOrVoucherSaleInTx(
+    params,
+    tx
+  );
+}
+
+export async function addBillingPaymentToPackSaleInTx(
+  params: {
+    tenantId: string;
+    saleId: string;
+    payments: PackBillingPaymentInput[];
+    actorUserId: string;
+    paidAt: Date;
+  },
+  tx: Prisma.TransactionClient
+): Promise<{
+  addedAppliedCents: bigint;
+  addedCollectedCents: bigint;
+} | null> {
+  if (!registeredBillingPacksBridgeProvider) return null;
+  if (!(await isModuleEnabledInTx(params.tenantId, "BILLING", tx))) return null;
+  return registeredBillingPacksBridgeProvider.addPaymentToPackSaleInTx(
+    params,
+    tx
+  );
+}

@@ -8,6 +8,10 @@ import { getEnabledModulesForTenant, requireModule } from "@/core/modules/guards
 import { requireTenantAccess } from "@/core/tenant/context";
 import { getClientWalletBalancesMap } from "@/modules/billing/service";
 import { listClients } from "@/modules/clients/service";
+import {
+  getActiveClientPacksMap,
+  type ClientPackSummaryDTO,
+} from "@/modules/packs/service";
 import { Button } from "@/shared/ui/button";
 import {
   Card,
@@ -76,14 +80,25 @@ export default async function ClientsPage({
   ]);
 
   const hasBilling = enabledModules.effectiveEnabled.has("BILLING");
+  const hasPacks = enabledModules.effectiveEnabled.has("PACKS");
   const walletBalances: Record<string, number> = {};
-  if (hasBilling && clients.length > 0) {
-    const map = await getClientWalletBalancesMap(
-      access.tenant.id,
-      clients.map((c) => c.id)
-    );
-    for (const [k, v] of map.entries()) {
+  const activePacksByClient: Record<string, ClientPackSummaryDTO[]> = {};
+
+  if (clients.length > 0) {
+    const clientIds = clients.map((c) => c.id);
+    const [walletMap, packsMap] = await Promise.all([
+      hasBilling
+        ? getClientWalletBalancesMap(access.tenant.id, clientIds)
+        : Promise.resolve(new Map<string, number>()),
+      hasPacks
+        ? getActiveClientPacksMap(access.tenant.id, clientIds)
+        : Promise.resolve(new Map<string, ClientPackSummaryDTO[]>()),
+    ]);
+    for (const [k, v] of walletMap.entries()) {
       walletBalances[k] = v;
+    }
+    for (const [k, v] of packsMap.entries()) {
+      activePacksByClient[k] = v;
     }
   }
 
@@ -98,7 +113,9 @@ export default async function ClientsPage({
         "CLINICAL_RECORDS"
       )}
       hasBilling={hasBilling}
+      hasPacks={hasPacks}
       walletBalances={walletBalances}
+      activePacksByClient={activePacksByClient}
     />
   );
 }

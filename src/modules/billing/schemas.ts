@@ -69,6 +69,13 @@ export const paymentLineInputSchema = z.object({
     .optional()
     .nullable()
     .transform((v) => (v && v.length > 0 ? v : null)),
+  voucherCode: z
+    .string()
+    .trim()
+    .max(60)
+    .optional()
+    .nullable()
+    .transform((v) => (v && v.length > 0 ? v : null)),
 });
 
 export const createSaleSchema = z.object({
@@ -86,6 +93,8 @@ export const createSaleSchema = z.object({
     .transform((v) => (v && v.length > 0 ? v : null)),
   /** Si appointmentId está presente, se precargan automáticamente sus AppointmentItem activos; items adicionales se suman al mismo ticket */
   items: z.array(saleItemInputSchema).default([]),
+  /** Mapa opcional appointmentItemId -> clientPackId para cubrir servicios de la visita con un pack activo de la clienta */
+  packCoverages: z.record(z.string(), z.string()).optional().default({}),
   manualDiscountCents: z.coerce.number().int().min(0).default(0),
   payments: z.array(paymentLineInputSchema).default([]),
   markAppointmentCompleted: z.boolean().default(true),

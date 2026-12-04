@@ -14,10 +14,13 @@ import {
   Columns2,
   ExternalLink,
   FileCheck2,
+  FileSignature,
   FileWarning,
   History,
+  MessageCircle,
   ShieldAlert,
   Sparkles,
+  Tablet,
   Upload,
 } from "lucide-react";
 import {
@@ -25,6 +28,7 @@ import {
   archiveSessionRecordAction,
   confirmHealthReviewAction,
   createClientConsentAction,
+  createConsentRequestAction,
   createSessionRecordAction,
   getPreviousSessionAction,
   revokeClientConsentAction,
@@ -157,6 +161,15 @@ export function ClinicalDossierWorkspace({
       ""
   );
   const [useCameraCapture, setUseCameraCapture] = useState(true);
+  const [selectedConsentTemplateId, setSelectedConsentTemplateId] = useState(
+    dossier.consentTemplates[0]?.id ?? ""
+  );
+  const [generatedConsentLink, setGeneratedConsentLink] = useState<{
+    publicPath: string;
+    fullUrl: string;
+    whatsappUrl: string | null;
+    templateTitle: string;
+  } | null>(null);
 
   const isOwner = role === "OWNER";
   const backHref =
@@ -1173,95 +1186,217 @@ export function ClinicalDossierWorkspace({
       {/* TAB 4: CONSENTIMIENTOS INFORMADOS */}
       {activeTab === "consents" ? (
         <div className="grid gap-6 lg:grid-cols-5">
-          <Card className="lg:col-span-2">
-            <CardHeader>
-              <CardTitle>Registrar consentimiento (Etapa 1)</CardTitle>
-              <CardDescription>
-                Cargá la foto o PDF escaneado del consentimiento firmado en
-                papel. Vigencia sugerida:{" "}
-                {dossier.policy.defaultConsentValidityMonths} meses.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form
-                action={(fd) => {
-                  startTransition(async () => {
-                    const res = await createClientConsentAction(tenantSlug, fd);
-                    notify(res);
-                  });
-                }}
-                className="space-y-3"
-              >
-                <input
-                  type="hidden"
-                  name="clientId"
-                  value={dossier.client.id}
-                />
-
-                <div className="space-y-1">
-                  <Label>Categoría de tratamiento</Label>
-                  <select
-                    name="treatmentCategory"
-                    defaultValue="GENERAL"
-                    className="h-10 w-full rounded-md border border-input bg-card px-3 text-sm"
-                  >
-                    {CONSENT_CATEGORIES.map((cat) => (
-                      <option key={cat.value} value={cat.value}>
-                        {cat.label}
-                      </option>
-                    ))}
-                  </select>
+          <div className="space-y-4 lg:col-span-2">
+            {/* Etapa 2: Consentimiento Digital (WhatsApp / Tablet) */}
+            <Card className="border-primary/35">
+              <CardHeader>
+                <div className="flex items-center gap-2">
+                  <FileSignature className="h-4 w-4 text-primary" />
+                  <CardTitle className="text-base">
+                    Consentimiento Digital (Etapa 2)
+                  </CardTitle>
                 </div>
+                <CardDescription>
+                  Generá un enlace único para enviar por WhatsApp o abrir en la
+                  tablet de recepción (actualiza alertas y guarda firma táctil).
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {dossier.consentTemplates.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    Todavía no hay plantillas activas. El rol OWNER puede
+                    crearlas en <strong>Historia Clínica</strong>.
+                  </p>
+                ) : (
+                  <>
+                    <div className="space-y-1">
+                      <Label>Plantilla de consentimiento</Label>
+                      <select
+                        value={selectedConsentTemplateId}
+                        onChange={(e) =>
+                          setSelectedConsentTemplateId(e.target.value)
+                        }
+                        className="h-10 w-full rounded-md border border-input bg-card px-3 text-sm"
+                      >
+                        {dossier.consentTemplates.map((tpl) => (
+                          <option key={tpl.id} value={tpl.id}>
+                            {tpl.title} ({tpl.treatmentCategory} · v
+                            {tpl.version})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                <div className="space-y-1">
-                  <Label>Título</Label>
-                  <Input
-                    name="title"
-                    placeholder="Ej. Consentimiento Depilación Láser"
-                    required
+                    <Button
+                      type="button"
+                      className="w-full"
+                      disabled={isPending || !selectedConsentTemplateId}
+                      onClick={() => {
+                        startTransition(async () => {
+                          const res = await createConsentRequestAction(
+                            tenantSlug,
+                            {
+                              clientId: dossier.client.id,
+                              consentTemplateId: selectedConsentTemplateId,
+                            }
+                          );
+                          notify(res);
+                          if (res.ok && res.data) {
+                            setGeneratedConsentLink({
+                              publicPath: res.data.publicPath,
+                              fullUrl: res.data.fullUrl,
+                              whatsappUrl: res.data.whatsappUrl,
+                              templateTitle: res.data.templateTitle,
+                            });
+                          }
+                        });
+                      }}
+                    >
+                      <FileSignature className="mr-1.5 h-4 w-4" />
+                      Generar link único de firma
+                    </Button>
+
+                    {generatedConsentLink ? (
+                      <div className="space-y-2 rounded-lg border border-emerald-300 bg-emerald-50/50 p-3 text-xs">
+                        <p className="font-semibold text-emerald-950">
+                          Enlace listo · {generatedConsentLink.templateTitle}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {generatedConsentLink.whatsappUrl ? (
+                            <Button
+                              asChild
+                              size="sm"
+                              variant="outline"
+                              className="text-emerald-700"
+                            >
+                              <a
+                                href={generatedConsentLink.whatsappUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                <MessageCircle className="mr-1.5 h-3.5 w-3.5" />
+                                Enviar link por WhatsApp
+                              </a>
+                            </Button>
+                          ) : null}
+                          <Button asChild size="sm" variant="default">
+                            <a
+                              href={generatedConsentLink.publicPath}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <Tablet className="mr-1.5 h-3.5 w-3.5" />
+                              Abrir ahora en tablet
+                            </a>
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
+                  </>
+                )}
+              </CardContent>
+            </Card>
+
+            {/* Etapa 1: Papel / PDF escaneado */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">
+                  Cargar consentimiento en papel (Etapa 1)
+                </CardTitle>
+                <CardDescription>
+                  Foto o PDF escaneado. Vigencia sugerida:{" "}
+                  {dossier.policy.defaultConsentValidityMonths} meses.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <form
+                  action={(fd) => {
+                    startTransition(async () => {
+                      const res = await createClientConsentAction(
+                        tenantSlug,
+                        fd
+                      );
+                      notify(res);
+                    });
+                  }}
+                  className="space-y-3"
+                >
+                  <input
+                    type="hidden"
+                    name="clientId"
+                    value={dossier.client.id}
                   />
-                </div>
 
-                <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <Label>Fecha de firma</Label>
+                    <Label>Categoría de tratamiento</Label>
+                    <select
+                      name="treatmentCategory"
+                      defaultValue="GENERAL"
+                      className="h-10 w-full rounded-md border border-input bg-card px-3 text-sm"
+                    >
+                      {CONSENT_CATEGORIES.map((cat) => (
+                        <option key={cat.value} value={cat.value}>
+                          {cat.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label>Título</Label>
                     <Input
-                      name="signedAt"
-                      type="date"
-                      defaultValue={todayDateKey}
+                      name="title"
+                      placeholder="Ej. Consentimiento Depilación Láser"
                       required
                     />
                   </div>
-                  <div className="space-y-1">
-                    <Label>Vence (opcional)</Label>
-                    <Input name="expiresAt" type="date" />
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <Label>Fecha de firma</Label>
+                      <Input
+                        name="signedAt"
+                        type="date"
+                        defaultValue={todayDateKey}
+                        required
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label>Vence (opcional)</Label>
+                      <Input name="expiresAt" type="date" />
+                    </div>
                   </div>
-                </div>
 
-                <div className="space-y-1">
-                  <Label>Archivo escaneado (JPG/PNG/WEBP/PDF)</Label>
-                  <Input
-                    name="consentFile"
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,application/pdf"
-                  />
-                </div>
+                  <div className="space-y-1">
+                    <Label>Archivo escaneado (JPG/PNG/WEBP/PDF)</Label>
+                    <Input
+                      name="consentFile"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,application/pdf"
+                    />
+                  </div>
 
-                <div className="space-y-1">
-                  <Label>Notas</Label>
-                  <Input
-                    name="notes"
-                    placeholder="Observaciones adicionales..."
-                  />
-                </div>
+                  <div className="space-y-1">
+                    <Label>Notas</Label>
+                    <Input
+                      name="notes"
+                      placeholder="Observaciones adicionales..."
+                    />
+                  </div>
 
-                <Button type="submit" className="w-full" disabled={isPending}>
-                  <FileCheck2 className="h-4 w-4" />
-                  Guardar consentimiento
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    className="w-full"
+                    disabled={isPending}
+                  >
+                    <FileCheck2 className="h-4 w-4" />
+                    Guardar escaneo en papel
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+          </div>
 
           <div className="space-y-3 lg:col-span-3">
             {dossier.consents.length === 0 ? (
@@ -1273,81 +1408,142 @@ export function ClinicalDossierWorkspace({
             ) : (
               dossier.consents.map((consent) => (
                 <Card key={consent.id}>
-                  <CardContent className="flex flex-col justify-between gap-3 p-4 text-xs sm:flex-row sm:items-center">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-foreground">
-                          {consent.title}
-                        </span>
-                        <Badge
-                          variant={
-                            consent.status === "ACTIVE"
-                              ? "accent"
+                  <CardContent className="space-y-3 p-4 text-xs">
+                    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold text-foreground">
+                            {consent.title}
+                          </span>
+                          <Badge
+                            variant={
+                              consent.status === "ACTIVE"
+                                ? "accent"
+                                : consent.status === "EXPIRED"
+                                  ? "warning"
+                                  : "destructive"
+                            }
+                          >
+                            {consent.status === "ACTIVE"
+                              ? "Vigente"
                               : consent.status === "EXPIRED"
-                                ? "warning"
-                                : "destructive"
-                          }
-                        >
-                          {consent.status === "ACTIVE"
-                            ? "Vigente"
-                            : consent.status === "EXPIRED"
-                              ? "Vencido"
-                              : "Revocado"}
-                        </Badge>
-                        <Badge variant="outline" className="font-mono text-[10px]">
-                          {consent.treatmentCategory}
-                        </Badge>
+                                ? "Vencido"
+                                : "Revocado"}
+                          </Badge>
+                          <Badge
+                            variant="outline"
+                            className="font-mono text-[10px]"
+                          >
+                            {consent.treatmentCategory}
+                          </Badge>
+                          {consent.source === "DIGITAL_SIGNATURE" ? (
+                            <Badge variant="secondary" className="text-[10px]">
+                              Firma digital
+                              {consent.templateVersion
+                                ? ` · v${consent.templateVersion}`
+                                : ""}
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <p className="font-mono text-[11px] text-muted-foreground">
+                          Firmado: {consent.signedDateKey}
+                          {consent.expiresDateKey
+                            ? ` · Vence: ${consent.expiresDateKey}`
+                            : " · Sin vencimiento"}
+                        </p>
+                        {consent.signerFullName ? (
+                          <p className="text-muted-foreground">
+                            Firmante:{" "}
+                            <strong className="text-foreground">
+                              {consent.signerFullName}
+                            </strong>
+                            {consent.signerDocumentId
+                              ? ` · DNI: ${consent.signerDocumentId}`
+                              : ""}
+                            {consent.signerIp ? ` · IP: ${consent.signerIp}` : ""}
+                          </p>
+                        ) : null}
+                        {consent.contentSha256 ? (
+                          <p className="font-mono text-[10px] text-muted-foreground">
+                            SHA-256: {consent.contentSha256}
+                          </p>
+                        ) : null}
+                        {consent.notes ? (
+                          <p className="text-muted-foreground">
+                            {consent.notes}
+                          </p>
+                        ) : null}
                       </div>
-                      <p className="font-mono text-[11px] text-muted-foreground">
-                        Firmado: {consent.signedDateKey}
-                        {consent.expiresDateKey
-                          ? ` · Vence: ${consent.expiresDateKey}`
-                          : " · Sin vencimiento"}
-                      </p>
-                      {consent.notes ? (
-                        <p className="text-muted-foreground">{consent.notes}</p>
-                      ) : null}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {consent.signedUrl ? (
+                          <Button asChild size="sm" variant="outline">
+                            <a
+                              href={consent.signedUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              Ver adjunto
+                            </a>
+                          </Button>
+                        ) : null}
+                        {isOwner && consent.status !== "REVOKED" ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="destructive"
+                            disabled={isPending}
+                            onClick={() => {
+                              const reason = window.prompt(
+                                "Motivo de revocación (queda en AuditLog):"
+                              );
+                              if (!reason) return;
+                              startTransition(async () => {
+                                const res = await revokeClientConsentAction(
+                                  tenantSlug,
+                                  dossier.client.id,
+                                  consent.id,
+                                  reason
+                                );
+                                notify(res);
+                              });
+                            }}
+                          >
+                            Revocar
+                          </Button>
+                        ) : null}
+                      </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      {consent.signedUrl ? (
-                        <Button asChild size="sm" variant="outline">
-                          <a
-                            href={consent.signedUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
-                            <ExternalLink className="h-3.5 w-3.5" />
-                            Ver adjunto
-                          </a>
-                        </Button>
-                      ) : null}
-                      {isOwner && consent.status !== "REVOKED" ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="destructive"
-                          disabled={isPending}
-                          onClick={() => {
-                            const reason = window.prompt(
-                              "Motivo de revocación (queda en AuditLog):"
-                            );
-                            if (!reason) return;
-                            startTransition(async () => {
-                              const res = await revokeClientConsentAction(
-                                tenantSlug,
-                                dossier.client.id,
-                                consent.id,
-                                reason
-                              );
-                              notify(res);
-                            });
-                          }}
-                        >
-                          Revocar
-                        </Button>
-                      ) : null}
-                    </div>
+                    {consent.source === "DIGITAL_SIGNATURE" ? (
+                      <div className="space-y-2 border-t border-border/60 pt-3">
+                        {consent.signatureSignedUrl ? (
+                          <div className="space-y-1">
+                            <p className="text-[11px] font-medium text-muted-foreground">
+                              Firma táctil privada (URL firmada):
+                            </p>
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={consent.signatureSignedUrl}
+                              alt={`Firma digital de ${consent.signerFullName ?? dossier.client.fullName}`}
+                              className="h-24 rounded-md border bg-white p-1.5 object-contain"
+                            />
+                          </div>
+                        ) : null}
+                        {consent.signedTextSnapshot ? (
+                          <details className="rounded-md border bg-muted/30 p-2.5">
+                            <summary className="cursor-pointer font-medium text-foreground">
+                              Ver texto legal firmado congelado (snapshot
+                              inmutable)
+                            </summary>
+                            <p className="mt-2 whitespace-pre-wrap text-[11px] leading-relaxed text-muted-foreground">
+                              {consent.signedTextSnapshot}
+                            </p>
+                          </details>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </CardContent>
                 </Card>
               ))

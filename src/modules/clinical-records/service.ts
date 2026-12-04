@@ -158,6 +158,8 @@ export async function getClientClinicalDossier(params: {
     sessions,
     photos,
     consents,
+    consentTemplates,
+    consentRequests,
     services,
     professionals,
   ] = await Promise.all([
@@ -200,6 +202,26 @@ export async function getClientClinicalDossier(params: {
       },
       orderBy: { signedAt: "desc" },
       take: 100,
+    }),
+    prisma.consentTemplate.findMany({
+      where: { tenantId, isActive: true },
+      select: {
+        id: true,
+        treatmentCategory: true,
+        title: true,
+        version: true,
+        validityMonths: true,
+      },
+      orderBy: [{ treatmentCategory: "asc" }, { title: "asc" }],
+    }),
+    prisma.consentRequest.findMany({
+      where: { tenantId, clientId },
+      include: {
+        consentTemplate: { select: { title: true, treatmentCategory: true } },
+        createdByUser: { select: { name: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 20,
     }),
     prisma.service.findMany({
       where: { tenantId, isActive: true },
@@ -265,6 +287,13 @@ export async function getClientClinicalDossier(params: {
       id: c.id,
       treatmentCategory: c.treatmentCategory,
       title: c.title,
+      source: c.source,
+      templateVersion: c.templateVersion,
+      signedTextSnapshot: c.signedTextSnapshot,
+      signerFullName: c.signerFullName,
+      signerDocumentId: c.signerDocumentId,
+      signerIp: c.signerIp,
+      contentSha256: c.contentSha256,
       signedAtIso: c.signedAt.toISOString(),
       signedDateKey: utcDateToDateKey(c.signedAt),
       expiresAtIso: c.expiresAt?.toISOString() ?? null,
@@ -275,6 +304,9 @@ export async function getClientClinicalDossier(params: {
       uploadedByName: c.uploadedByUser.name,
       signedUrl: c.storageKey
         ? await storage.getSignedUrl(c.storageKey, 900, { tenantSlug })
+        : null,
+      signatureSignedUrl: c.signatureStorageKey
+        ? await storage.getSignedUrl(c.signatureStorageKey, 900, { tenantSlug })
         : null,
     }))
   );
@@ -326,6 +358,20 @@ export async function getClientClinicalDossier(params: {
     })),
     photos: photoDtos,
     consents: consentDtos,
+    consentTemplates,
+    consentRequests: consentRequests.map((r) => ({
+      id: r.id,
+      templateTitle: r.consentTemplate.title,
+      treatmentCategory: r.consentTemplate.treatmentCategory,
+      status:
+        r.status === "PENDING" && r.expiresAt.getTime() < now.getTime()
+          ? ("EXPIRED" as const)
+          : r.status,
+      expiresAtIso: r.expiresAt.toISOString(),
+      completedAtIso: r.completedAt?.toISOString() ?? null,
+      createdAtIso: r.createdAt.toISOString(),
+      createdByName: r.createdByUser.name,
+    })),
     services,
     professionals,
   };

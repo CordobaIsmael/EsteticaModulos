@@ -114,3 +114,83 @@ export const auditReasonSchema = z.object({
     .min(3, "Ingresá un motivo válido para el registro de auditoría.")
     .max(400),
 });
+
+export const consentTemplateSchema = z.object({
+  treatmentCategory: z
+    .string()
+    .trim()
+    .min(2, "Ingresá una categoría.")
+    .max(80)
+    .default("GENERAL"),
+  title: z
+    .string()
+    .trim()
+    .min(3, "Ingresá el título de la plantilla.")
+    .max(160),
+  bodyText: z
+    .string()
+    .trim()
+    .min(20, "El texto del consentimiento debe tener al menos 20 caracteres.")
+    .max(20000),
+  validityMonths: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(60)
+    .optional()
+    .nullable()
+    .transform((v) => (v === undefined ? null : v)),
+  isActive: z.boolean().optional().default(true),
+});
+
+export const updateConsentTemplateSchema = consentTemplateSchema
+  .partial()
+  .extend({
+    id: z.string().min(1),
+  });
+
+export const createConsentRequestSchema = z.object({
+  clientId: z.string().min(1),
+  consentTemplateId: z.string().min(1, "Seleccioná una plantilla de consentimiento."),
+  appointmentId: optionalTrimmed(100),
+  expiresInHours: z.coerce.number().int().min(1).max(336).default(72),
+});
+
+export const submitPublicConsentSchema = z
+  .object({
+    pregnancyOrLactation: z.boolean().default(false),
+    pregnancyOrLactationDetail: optionalTrimmed(300),
+    knownAllergies: z.boolean().default(false),
+    knownAllergiesDetail: optionalTrimmed(300),
+    riskMedication: z.boolean().default(false),
+    riskMedicationDetail: optionalTrimmed(300),
+    criticalMedicalHistory: z.boolean().default(false),
+    criticalMedicalHistoryDetail: optionalTrimmed(300),
+    activeSkinConditions: z.boolean().default(false),
+    activeSkinConditionsDetail: optionalTrimmed(300),
+    recentProceduresOrSun: z.boolean().default(false),
+    recentProceduresOrSunDetail: optionalTrimmed(300),
+    accepted: z.literal(true, {
+      error: "Debés aceptar el consentimiento informado para continuar.",
+    }),
+    signerFullName: z
+      .string()
+      .trim()
+      .min(2, "Ingresá tu nombre y apellido.")
+      .max(140),
+    signerDocumentId: optionalTrimmed(40),
+    signatureDataUrl: z
+      .string()
+      .min(40, "Dibujá tu firma en el recuadro antes de enviar."),
+  })
+  .superRefine((data, ctx) => {
+    for (const flag of CRITICAL_CLINICAL_FLAGS) {
+      if (data[flag.key] && !data[flag.detailKey]) {
+        ctx.addIssue({
+          code: "custom",
+          path: [flag.detailKey],
+          message: `Ingresá el detalle breve para "${flag.label}".`,
+        });
+      }
+    }
+  });

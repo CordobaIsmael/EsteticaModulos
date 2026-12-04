@@ -8,6 +8,7 @@ import {
   parseDateKeyToUtcMidnight,
   tenantDateTimeToUtc,
 } from "../src/shared/lib/date";
+import { allocateCents } from "../src/shared/lib/money";
 
 const prisma = new PrismaClient();
 
@@ -16,6 +17,7 @@ const DEMO_ENABLED_MODULES: ReadonlySet<ModuleKey> = new Set<ModuleKey>([
   "CLIENTS",
   "AGENDA",
   "CLINICAL_RECORDS",
+  "PACKS",
   "BILLING",
 ]);
 
@@ -487,6 +489,24 @@ async function main() {
     update: { isActive: true },
   });
 
+  const svcRadio = await prisma.service.upsert({
+    where: { id: `seed_svc_radio_${demoTenant.id}` },
+    create: {
+      id: `seed_svc_radio_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Radiofrecuencia facial",
+      category: "Aparatología",
+      durationMin: 45,
+      bufferAfterMin: 10,
+      priceCents: 2800000n,
+      depositType: "NONE",
+      recommendedReturnDays: 15,
+      requiresConsent: true,
+      isActive: true,
+    },
+    update: { isActive: true },
+  });
+
   // Compatibilidades (createMany skipDuplicates)
   await prisma.serviceProfessional.createMany({
     skipDuplicates: true,
@@ -498,6 +518,7 @@ async function main() {
       { tenantId: demoTenant.id, serviceId: svcPerfilado.id, professionalId: profSofi.id },
       { tenantId: demoTenant.id, serviceId: svcLifting.id, professionalId: profSofi.id },
       { tenantId: demoTenant.id, serviceId: svcLaser.id, professionalId: profLaserExternal.id },
+      { tenantId: demoTenant.id, serviceId: svcRadio.id, professionalId: profLaura.id },
     ],
   });
 
@@ -508,6 +529,7 @@ async function main() {
       { tenantId: demoTenant.id, serviceId: svcLimpieza.id, roomId: room2.id },
       { tenantId: demoTenant.id, serviceId: svcDermapen.id, roomId: room1.id },
       { tenantId: demoTenant.id, serviceId: svcDermapen.id, roomId: room2.id },
+      { tenantId: demoTenant.id, serviceId: svcRadio.id, roomId: room2.id },
       { tenantId: demoTenant.id, serviceId: svcPerfilado.id, roomId: room3.id },
       { tenantId: demoTenant.id, serviceId: svcLifting.id, roomId: room3.id },
       { tenantId: demoTenant.id, serviceId: svcLaser.id, roomId: room3.id },
@@ -807,10 +829,140 @@ async function main() {
     update: {},
   });
 
+  // ============================================================================
+  // FASE 2: PACKS (2 plantillas, 1 pack activo para Martina con 1/6 consumida,
+  // 1 Gift Card GIFT-DEMO-2026) + 2 Plantillas de Consentimiento Digital
+  // ============================================================================
+  const tplLaser = await prisma.packTemplate.upsert({
+    where: { id: `seed_pack_tpl_laser_${demoTenant.id}` },
+    create: {
+      id: `seed_pack_tpl_laser_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Pack 6 sesiones Depilación Láser",
+      serviceId: svcLaser.id,
+      totalSessions: 6,
+      priceCents: 12000000n, // $120.000
+      validityDays: 180,
+      isActive: true,
+    },
+    update: { isActive: true },
+  });
+
+  await prisma.packTemplate.upsert({
+    where: { id: `seed_pack_tpl_radio_${demoTenant.id}` },
+    create: {
+      id: `seed_pack_tpl_radio_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Pack 4 sesiones Radiofrecuencia",
+      serviceId: svcRadio.id,
+      totalSessions: 4,
+      priceCents: 9000000n, // $90.000
+      validityDays: 120,
+      isActive: true,
+    },
+    update: { isActive: true },
+  });
+
+  const martinaPackId = `seed_client_pack_martina_${demoTenant.id}`;
+  const martinaPackTotalCents = 12000000n;
+  const martinaPackExpiry = new Date(
+    Date.now() + 180 * 24 * 60 * 60_000
+  );
+  const martinaPack = await prisma.clientPack.upsert({
+    where: { id: martinaPackId },
+    create: {
+      id: martinaPackId,
+      tenantId: demoTenant.id,
+      clientId: clientMartina.id,
+      packTemplateId: tplLaser.id,
+      serviceId: svcLaser.id,
+      name: tplLaser.name,
+      totalSessions: 6,
+      usedSessions: 1,
+      agreedTotalCents: martinaPackTotalCents,
+      paidCents: martinaPackTotalCents,
+      soldByProfessionalId: profLaura.id,
+      expiresAt: martinaPackExpiry,
+      status: "ACTIVE",
+      notes: "Pack demo con 1 sesión ejecutada por Laura y 5 restantes.",
+    },
+    update: {},
+  });
+
+  const martinaConsumption1Id = `seed_pack_cons_1_${demoTenant.id}`;
+  const firstSessionShare = allocateCents(martinaPackTotalCents, 6)[0]!;
+  await prisma.packSessionConsumption.upsert({
+    where: { id: martinaConsumption1Id },
+    create: {
+      id: martinaConsumption1Id,
+      tenantId: demoTenant.id,
+      clientPackId: martinaPack.id,
+      sessionNumber: 1,
+      performedByProfessionalId: profLaura.id,
+      allocatedValueCents: firstSessionShare,
+      recordedByUserId: receptionist.id,
+    },
+    update: {},
+  });
+
+  await prisma.giftCard.upsert({
+    where: {
+      tenantId_code: { tenantId: demoTenant.id, code: "GIFT-DEMO-2026" },
+    },
+    create: {
+      tenantId: demoTenant.id,
+      code: "GIFT-DEMO-2026",
+      type: "MONETARY_AMOUNT",
+      initialAmountCents: 2500000n, // $25.000
+      remainingAmountCents: 2500000n,
+      purchaserName: "Sofía Amiga",
+      recipientName: "Camila Gómez",
+      recipientPhone: clientCamila.phone,
+      recipientClientId: clientCamila.id,
+      message: "¡Feliz cumpleaños! Disfrutá un mimo en Estética Demo.",
+      expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60_000),
+      status: "ACTIVE",
+      createdByUserId: receptionist.id,
+    },
+    update: {},
+  });
+
+  await prisma.consentTemplate.upsert({
+    where: { id: `seed_consent_tpl_general_${demoTenant.id}` },
+    create: {
+      id: `seed_consent_tpl_general_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      treatmentCategory: "GENERAL",
+      title: "Consentimiento General y Ficha de Salud",
+      version: 1,
+      bodyText:
+        "Declaro que la información proporcionada en mi ficha de salud es veraz y completa, y me comprometo a informar cualquier cambio en medicación, alergias, embarazo, lactancia o condiciones de la piel antes de cada sesión.\n\nAutorizo al equipo profesional de Estética Demo a realizar los tratamientos estéticos no invasivos acordados, comprendiendo los cuidados previos y posteriores recomendados.",
+      validityMonths: 12,
+      isActive: true,
+    },
+    update: {},
+  });
+
+  await prisma.consentTemplate.upsert({
+    where: { id: `seed_consent_tpl_aparatologia_${demoTenant.id}` },
+    create: {
+      id: `seed_consent_tpl_aparatologia_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      treatmentCategory: "APARATOLOGIA",
+      title: "Consentimiento Aparatología Estética",
+      version: 1,
+      bodyText:
+        "He recibido información clara sobre el procedimiento de aparatología estética (Láser / Radiofrecuencia / Dermapen), sus posibles efectos transitorios esperados (eritema leve, sensibilidad temporal) y las contraindicaciones absolutas.\n\nConfirmo no haberme expuesto recientemente al sol sin protección ni haber utilizado activos fotosensibilizantes no declarados, y acepto seguir las indicaciones post-tratamiento.",
+      validityMonths: 12,
+      isActive: true,
+    },
+    update: {},
+  });
+
   const existingSeedAudit = await prisma.auditLog.findFirst({
     where: {
       tenantId: demoTenant.id,
-      action: "SEED_FASE1C_INITIALIZED",
+      action: "SEED_FASE2_INITIALIZED",
       entity: "Tenant",
       entityId: demoTenant.id,
     },
@@ -822,7 +974,7 @@ async function main() {
       data: {
         tenantId: demoTenant.id,
         userId: superAdmin.id,
-        action: "SEED_FASE1C_INITIALIZED",
+        action: "SEED_FASE2_INITIALIZED",
         entity: "Tenant",
         entityId: demoTenant.id,
         metadata: {
@@ -830,12 +982,14 @@ async function main() {
           chainedDemoDate: demoVisitDateKey,
           clinicalDemoClient: clientCamila.id,
           openCashSessionId: openCashSession.id,
+          martinaPackId: martinaPack.id,
+          demoGiftCardCode: "GIFT-DEMO-2026",
         },
       },
     });
   }
 
-  console.log("Seed idempotente (Fase 0 + Fase 1A + Fase 1B + Fase 1C) completado:");
+  console.log("Seed idempotente (Fase 0 + Fase 1A + Fase 1B + Fase 1C + Fase 2) completado:");
   console.log(`  - SUPER_ADMIN:  ${superAdmin.email}`);
   console.log(`  - OWNER:        ${demoOwner.email} (${demoOwner.name}, vinculada a Professional)`);
   console.log(`  - RECEPTIONIST: ${receptionist.email}`);
@@ -844,6 +998,7 @@ async function main() {
   console.log(`  - Visita encadenada demo: ${demoVisitDateKey} 10:00–11:20`);
   console.log("  - Ficha Clínica demo: Camila (2 alertas rojas + revisión vencida + evolución previa), Martina (consentimiento vigente)");
   console.log("  - Caja demo: ABIERTA con $20.000 cambio inicial, medios (-10% Efectivo, +15% Crédito) y 1 gasto chico ($4.500)");
+  console.log("  - Packs & Gift Cards demo: 2 plantillas, Pack Martina (1/6 usada, 5 disp.), Gift Card GIFT-DEMO-2026 ($25.000), 2 plantillas de consentimiento digital");
 }
 
 main()

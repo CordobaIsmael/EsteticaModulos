@@ -6,6 +6,7 @@ import { z } from "zod";
 import { AppError } from "@/core/errors";
 import { requireModule } from "@/core/modules/guards";
 import { requireTenantAccess } from "@/core/tenant/context";
+import { ensureBillingProvidersRegistered } from "@/modules/billing/provider";
 import {
   addPaymentToSale,
   closeCashRegisterSession,
@@ -18,6 +19,7 @@ import {
   voidExpense,
   voidSale,
 } from "@/modules/billing/service";
+import { ensurePacksProvidersRegistered } from "@/modules/packs/provider";
 import { bigintCentsToSafeNumber, parseMajorToCents } from "@/shared/lib/money";
 import type { ActionResult } from "@/shared/types";
 
@@ -35,6 +37,8 @@ function toError(error: unknown): string {
 }
 
 async function guardBilling(slug: string, ownerOnly = false) {
+  ensureBillingProvidersRegistered();
+  ensurePacksProvidersRegistered();
   const access = await requireTenantAccess(slug, {
     roles: ownerOnly ? ["OWNER"] : ["OWNER", "RECEPTIONIST"],
   });
@@ -46,6 +50,7 @@ function revalidateBilling(slug: string) {
   revalidatePath(`/t/${slug}/billing`);
   revalidatePath(`/t/${slug}/agenda`);
   revalidatePath(`/t/${slug}/clients`);
+  revalidatePath(`/t/${slug}/packs`);
 }
 
 export async function openCashRegisterAction(
@@ -105,6 +110,7 @@ export async function createSaleAction(
   payload: {
     clientId?: string | null;
     appointmentId?: string | null;
+    packCoverages?: Record<string, string>;
     items: Array<{
       itemType: SaleItemType;
       description: string;
@@ -162,6 +168,7 @@ export async function createSaleAction(
       input: {
         clientId: payload.clientId ?? null,
         appointmentId: payload.appointmentId ?? null,
+        packCoverages: payload.packCoverages ?? {},
         items: parsedItems,
         manualDiscountCents,
         payments: parsedPayments,

@@ -27,8 +27,15 @@ export interface WhatsAppDispatchResult {
   url: string;
 }
 
+export interface WhatsAppMessageInput {
+  phone: string;
+  message: string;
+  defaultCountryCode?: string;
+}
+
 export interface WhatsAppProvider {
   buildReminder(input: WhatsAppDispatchInput): WhatsAppDispatchResult;
+  buildMessage(input: WhatsAppMessageInput): WhatsAppDispatchResult;
 }
 
 /**
@@ -87,17 +94,26 @@ export function renderWhatsAppTemplate(
 
 export class ManualWhatsAppLinkProvider implements WhatsAppProvider {
   buildReminder(input: WhatsAppDispatchInput): WhatsAppDispatchResult {
+    const message = renderWhatsAppTemplate(input.template, input.variables);
+    return this.buildMessage({
+      phone: input.phone,
+      message,
+      defaultCountryCode: input.defaultCountryCode,
+    });
+  }
+
+  buildMessage(input: WhatsAppMessageInput): WhatsAppDispatchResult {
     const normalizedPhone = normalizePhoneForWhatsApp(
       input.phone,
       input.defaultCountryCode ?? "549"
     );
-    const message = renderWhatsAppTemplate(input.template, input.variables);
-    const url = `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`;
+    const trimmed = input.message.trim();
+    const url = `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(trimmed)}`;
 
     return {
       channel: "manual_link",
       normalizedPhone,
-      message,
+      message: trimmed,
       url,
     };
   }

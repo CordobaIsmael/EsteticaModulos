@@ -11,9 +11,12 @@ import { prisma } from "@/core/db/prisma";
 import { AppError, ForbiddenError, ValidationError } from "@/core/errors";
 import {
   getClinicalAlertBadgesForClients,
+  getPackBadgesForAppointmentItems,
   notifyBillingDepositConfirmed,
   notifyBillingDepositConvertedToCredit,
+  notifyPacksAppointmentCancelledInTime,
   type ClinicalAlertBadge,
+  type PackAgendaBadge,
 } from "@/core/modules/contracts";
 import { getWhatsAppProvider } from "@/core/notifications/whatsapp";
 import { getStorageProvider } from "@/core/storage";
@@ -1003,6 +1006,18 @@ export async function cancelAppointment(params: {
       },
     });
 
+    if (!isLate) {
+      await notifyPacksAppointmentCancelledInTime(
+        {
+          tenantId: params.tenantId,
+          appointmentItemIds: appt.items.map((it) => it.id),
+          actorUserId: params.actorUserId,
+          reason: parsed.reason ?? "Cancelación en tiempo",
+        },
+        tx
+      );
+    }
+
     await recordAuditLog(
       {
         tenantId: params.tenantId,
@@ -1426,6 +1441,7 @@ export interface ReceptionAppointmentItemDTO {
   bufferAfterMin: number;
   itemStatus: string;
   listPriceCents: number;
+  packBadge: PackAgendaBadge | null;
 }
 
 export interface ReceptionAppointmentDTO {
@@ -1501,11 +1517,14 @@ export async function getReceptionAgenda(params: {
       clientRequiresConsentIds.add(appt.clientId);
     }
   }
-  const clinicalAlertsMap = await getClinicalAlertBadgesForClients(
-    params.tenantId,
-    clientIds,
-    { clientRequiresConsentIds, now }
-  );
+  const allItemIds = appointments.flatMap((a) => a.items.map((it) => it.id));
+  const [clinicalAlertsMap, packBadgesMap] = await Promise.all([
+    getClinicalAlertBadgesForClients(params.tenantId, clientIds, {
+      clientRequiresConsentIds,
+      now,
+    }),
+    getPackBadgesForAppointmentItems(params.tenantId, allItemIds),
+  ]);
   const storage = getStorageProvider();
 
   return Promise.all(
@@ -1576,6 +1595,7 @@ export async function getReceptionAgenda(params: {
           bufferAfterMin: item.bufferAfterMin,
           itemStatus: item.itemStatus,
           listPriceCents: bigintCentsToSafeNumber(item.listPriceCents),
+          packBadge: packBadgesMap.get(item.id) ?? null,
         })),
       };
     })
@@ -1613,6 +1633,8 @@ export interface CabinTurnItemDTO {
   itemStatus: string;
   appointmentStatus: AppointmentStatus;
   notes: string | null;
+  /** Badge neutro sin precio cuando el bloque corresponde a una sesión de pack */
+  packBadgeLabel: string | null;
   client: CabinClientDTO;
 }
 
@@ -1702,11 +1724,16 @@ export async function getMyCabinAgenda(params: {
       clientRequiresConsentIds.add(r.appointment.client.id);
     }
   }
-  const clinicalAlertsMap = await getClinicalAlertBadgesForClients(
-    params.tenantId,
-    clientIds,
-    { clientRequiresConsentIds, now: params.now }
-  );
+  const [clinicalAlertsMap, packBadgesMap] = await Promise.all([
+    getClinicalAlertBadgesForClients(params.tenantId, clientIds, {
+      clientRequiresConsentIds,
+      now: params.now,
+    }),
+    getPackBadgesForAppointmentItems(
+      params.tenantId,
+      rows.map((r) => r.id)
+    ),
+  ]);
 
   const items: CabinTurnItemDTO[] = rows.map((row) => {
     const rawClient = row.appointment.client as {
@@ -1754,6 +1781,7 @@ export async function getMyCabinAgenda(params: {
       itemStatus: row.itemStatus,
       appointmentStatus: row.appointment.status,
       notes: row.appointment.notes,
+      packBadgeLabel: packBadgesMap.get(row.id)?.label ?? null,
       client,
     };
   });

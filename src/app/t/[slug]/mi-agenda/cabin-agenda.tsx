@@ -168,6 +168,14 @@ export function CabinAgendaView({
                   </div>
                 ) : null}
 
+                {item.packBadgeLabel ? (
+                  <div>
+                    <Badge variant="secondary" className="text-[11px]">
+                      {item.packBadgeLabel}
+                    </Badge>
+                  </div>
+                ) : null}
+
                 {item.client.clinicalAlerts.length > 0 ? (
                   <div className="flex flex-wrap gap-1.5">
                     {item.client.clinicalAlerts.map((alert) => (

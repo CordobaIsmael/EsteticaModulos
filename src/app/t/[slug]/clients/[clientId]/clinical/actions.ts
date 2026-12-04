@@ -351,3 +351,136 @@ export async function updateClinicalPolicyAction(
     return { ok: false, error: toError(error) };
   }
 }
+
+export async function createConsentTemplateAction(
+  slug: string,
+  input: unknown
+): Promise<ActionResult<{ id: string }>> {
+  try {
+    const access = await guardClinical(slug);
+    const { createConsentTemplate } = await import(
+      "@/modules/clinical-records/consents-digital"
+    );
+    const created = await createConsentTemplate({
+      tenantId: access.tenant.id,
+      actorUserId: access.user.id,
+      actorRole: access.role,
+      input,
+    });
+    revalidatePath(`/t/${slug}/clinical-records`);
+    return {
+      ok: true,
+      message: "Plantilla de consentimiento creada.",
+      data: { id: created.id },
+    };
+  } catch (error) {
+    return { ok: false, error: toError(error) };
+  }
+}
+
+export async function updateConsentTemplateAction(
+  slug: string,
+  input: unknown
+): Promise<ActionResult<{ id: string; version: number }>> {
+  try {
+    const access = await guardClinical(slug);
+    const { updateConsentTemplate } = await import(
+      "@/modules/clinical-records/consents-digital"
+    );
+    const updated = await updateConsentTemplate({
+      tenantId: access.tenant.id,
+      actorUserId: access.user.id,
+      actorRole: access.role,
+      input,
+    });
+    revalidatePath(`/t/${slug}/clinical-records`);
+    return {
+      ok: true,
+      message: `Plantilla actualizada (versión ${updated.version}).`,
+      data: { id: updated.id, version: updated.version },
+    };
+  } catch (error) {
+    return { ok: false, error: toError(error) };
+  }
+}
+
+export async function createConsentRequestAction(
+  slug: string,
+  payload: {
+    clientId: string;
+    consentTemplateId: string;
+    appointmentId?: string | null;
+    expiresInHours?: number;
+  }
+): Promise<
+  ActionResult<{
+    requestId: string;
+    publicPath: string;
+    fullUrl: string;
+    whatsappUrl: string | null;
+    expiresAtIso: string;
+    templateTitle: string;
+  }>
+> {
+  try {
+    const access = await guardClinical(slug);
+    const { headers } = await import("next/headers");
+    const h = await headers();
+    const host = h.get("x-forwarded-host") ?? h.get("host");
+    const proto = h.get("x-forwarded-proto") ?? "http";
+    const baseUrl = host ? `${proto}://${host}` : null;
+
+    const { createConsentRequest } = await import(
+      "@/modules/clinical-records/consents-digital"
+    );
+    const res = await createConsentRequest({
+      tenantId: access.tenant.id,
+      auth: {
+        userId: access.user.id,
+        role: access.role,
+        isSuperAdmin: access.user.isSuperAdmin,
+      },
+      input: payload,
+      baseUrl,
+    });
+
+    revalidateClinicalPaths(slug, payload.clientId);
+    return {
+      ok: true,
+      message: "Link de consentimiento digital generado (un solo uso).",
+      data: {
+        requestId: res.requestId,
+        publicPath: res.publicPath,
+        fullUrl: res.fullUrl,
+        whatsappUrl: res.whatsappUrl,
+        expiresAtIso: res.expiresAtIso,
+        templateTitle: res.templateTitle,
+      },
+    };
+  } catch (error) {
+    return { ok: false, error: toError(error) };
+  }
+}
+
+export async function revokeConsentRequestAction(
+  slug: string,
+  clientId: string,
+  requestId: string
+): Promise<ActionResult> {
+  try {
+    const access = await guardClinical(slug);
+    const { revokeConsentRequest } = await import(
+      "@/modules/clinical-records/consents-digital"
+    );
+    await revokeConsentRequest({
+      tenantId: access.tenant.id,
+      requestId,
+      actorUserId: access.user.id,
+      actorRole: access.role,
+    });
+    revalidateClinicalPaths(slug, clientId);
+    return { ok: true, message: "Solicitud de firma revocada." };
+  } catch (error) {
+    return { ok: false, error: toError(error) };
+  }
+}

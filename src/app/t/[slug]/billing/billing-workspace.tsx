@@ -97,6 +97,8 @@ export function BillingWorkspace({
   data,
   initialAppointmentId,
   ownerReports,
+  hasPacks = false,
+  activePacksByClient = {},
 }: {
   tenantSlug: string;
   timezone: string;
@@ -109,6 +111,17 @@ export function BillingWorkspace({
     week: CashRegisterSummaryDTO;
     month: CashRegisterSummaryDTO;
   } | null;
+  hasPacks?: boolean;
+  activePacksByClient?: Record<
+    string,
+    Array<{
+      id: string;
+      name: string;
+      serviceId: string;
+      remainingSessions: number;
+      totalSessions: number;
+    }>
+  >;
 }) {
   const isOwner = role === "OWNER";
   const [activeTab, setActiveTab] = useState<BillingTab>(
@@ -141,6 +154,7 @@ export function BillingWorkspace({
   const [selectedApptId, setSelectedApptId] = useState<string>(
     preselectedAppt?.id ?? data.pendingAppointments[0]?.id ?? ""
   );
+  const [packCoverages, setPackCoverages] = useState<Record<string, string>>({});
   const [walkinClientId, setWalkinClientId] = useState<string>("");
   const [extraItems, setExtraItems] = useState<ExtraItemDraft[]>([]);
   const [manualDiscountMajor, setManualDiscountMajor] = useState("");
@@ -188,7 +202,10 @@ export function BillingWorkspace({
     data.clients.find((c) => c.id === activeClientId) ?? null;
 
   const apptItemsTotalCents = selectedAppt
-    ? selectedAppt.items.reduce((acc, it) => acc + it.listPriceCents, 0)
+    ? selectedAppt.items.reduce((acc, it) => {
+        const covered = Boolean(it.packCoverage || packCoverages[it.id]);
+        return acc + (covered ? 0 : it.listPriceCents);
+      }, 0)
     : 0;
   const extraItemsTotalCents = extraItems.reduce(
     (acc, it) =>
@@ -719,7 +736,10 @@ export function BillingWorkspace({
                   <Label>Visita pendiente de cobro</Label>
                   <select
                     value={selectedApptId}
-                    onChange={(e) => setSelectedApptId(e.target.value)}
+                    onChange={(e) => {
+                      setSelectedApptId(e.target.value);
+                      setPackCoverages({});
+                    }}
                     className="h-10 w-full rounded-md border border-input bg-card px-3 text-sm"
                   >
                     <option value="">Seleccioná una visita...</option>
@@ -736,17 +756,71 @@ export function BillingWorkspace({
                   </select>
 
                   {selectedAppt ? (
-                    <div className="rounded-lg border border-border bg-background p-3 text-xs space-y-1">
-                      {selectedAppt.items.map((it) => (
-                        <div key={it.id} className="flex justify-between">
-                          <span>
-                            {it.serviceName} ({it.professionalName})
-                          </span>
-                          <span className="font-mono font-medium">
-                            {formatCents(it.listPriceCents, currency)}
-                          </span>
-                        </div>
-                      ))}
+                    <div className="space-y-2 rounded-lg border border-border bg-background p-3 text-xs">
+                      {selectedAppt.items.map((it) => {
+                        const eligiblePacks = hasPacks
+                          ? (activePacksByClient[selectedAppt.clientId] ?? []).filter(
+                              (p) =>
+                                p.serviceId === it.serviceId &&
+                                p.remainingSessions > 0
+                            )
+                          : [];
+                        const selectedPackId = packCoverages[it.id] ?? "";
+                        const isCovered = Boolean(
+                          it.packCoverage || selectedPackId
+                        );
+
+                        return (
+                          <div
+                            key={it.id}
+                            className="space-y-1.5 border-b border-border/50 pb-2 last:border-b-0 last:pb-0"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span>
+                                {it.serviceName} ({it.professionalName})
+                              </span>
+                              <span className="font-mono font-medium">
+                                {isCovered
+                                  ? formatCents(0, currency)
+                                  : formatCents(it.listPriceCents, currency)}
+                              </span>
+                            </div>
+
+                            {it.packCoverage ? (
+                              <Badge variant="accent" className="text-[10px]">
+                                Cubierto por {it.packCoverage.packName} · Sesión{" "}
+                                {it.packCoverage.sessionNumber} de{" "}
+                                {it.packCoverage.totalSessions} ($0 mostrador)
+                              </Badge>
+                            ) : eligiblePacks.length > 0 ? (
+                              <select
+                                value={selectedPackId}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setPackCoverages((prev) => {
+                                    const next = { ...prev };
+                                    if (val) next[it.id] = val;
+                                    else delete next[it.id];
+                                    return next;
+                                  });
+                                }}
+                                className="h-8 w-full rounded-md border border-input bg-card px-2 text-[11px]"
+                              >
+                                <option value="">
+                                  Cobrar precio lista (
+                                  {formatCents(it.listPriceCents, currency)})
+                                </option>
+                                {eligiblePacks.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    Cubrir con pack: {p.name} (quedan{" "}
+                                    {p.remainingSessions}/{p.totalSessions}) → $0
+                                  </option>
+                                ))}
+                              </select>
+                            ) : null}
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : null}
                 </div>
@@ -1015,7 +1089,11 @@ export function BillingWorkspace({
                               )
                             )
                           }
-                          placeholder="Ref."
+                          placeholder={
+                            line.paymentMethod === "VOUCHER"
+                              ? "Código Gift Card (GIFT-...)"
+                              : "Ref."
+                          }
                           className="h-9 text-xs sm:col-span-2"
                         />
 
@@ -1039,7 +1117,9 @@ export function BillingWorkspace({
                       <p className="font-mono text-[11px] text-muted-foreground">
                         {isRealCashflowMethod(line.paymentMethod)
                           ? `Ajuste ${line.adjustmentBps / 100}% → A cobrar realmente: ${formatCents(collectedPreview, currency)}`
-                          : `Canje no-cashflow: cubre ${formatCents(appliedPreview, currency)} sin sumar efectivo/banco`}
+                          : line.paymentMethod === "VOUCHER"
+                            ? `Canje Gift Card / Voucher: cubre ${formatCents(appliedPreview, currency)} sin inflar caja`
+                            : `Canje no-cashflow: cubre ${formatCents(appliedPreview, currency)} sin sumar efectivo/banco`}
                       </p>
                     </div>
                   );
@@ -1142,6 +1222,8 @@ export function BillingWorkspace({
                         posMode === "appointment" ? selectedApptId || null : null,
                       clientId:
                         posMode === "walkin" ? walkinClientId || null : null,
+                      packCoverages:
+                        posMode === "appointment" ? packCoverages : {},
                       items: extraItems,
                       manualDiscountMajor,
                       payments: paymentLines,

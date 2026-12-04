@@ -4,13 +4,18 @@ import { redirect } from "next/navigation";
 import { ArrowLeft, Lock } from "lucide-react";
 import { BillingWorkspace } from "@/app/t/[slug]/billing/billing-workspace";
 import { ForbiddenError, ModuleDisabledError } from "@/core/errors";
-import { requireModule } from "@/core/modules/guards";
+import { getEnabledModulesForTenant, requireModule } from "@/core/modules/guards";
 import { requireTenantAccess } from "@/core/tenant/context";
 import { ensureBillingAgendaHookRegistered } from "@/modules/billing/provider";
 import {
   getBillingRangeReport,
   getBillingWorkspaceData,
 } from "@/modules/billing/service";
+import { ensurePacksProvidersRegistered } from "@/modules/packs/provider";
+import {
+  getActiveClientPacksMap,
+  type ClientPackSummaryDTO,
+} from "@/modules/packs/service";
 import {
   addDaysToDateKey,
   getTenantDateKey,
@@ -37,6 +42,7 @@ export default async function BillingPage({
   searchParams: Promise<{ appointmentId?: string }>;
 }) {
   ensureBillingAgendaHookRegistered();
+  ensurePacksProvidersRegistered();
 
   const { slug } = await params;
   const sp = await searchParams;
@@ -80,11 +86,26 @@ export default async function BillingPage({
     throw error;
   }
 
-  const data = await getBillingWorkspaceData({
-    tenantId: access.tenant.id,
-    tenantSlug: access.tenant.slug,
-    actorRole: access.role,
-  });
+  const [data, enabledModules] = await Promise.all([
+    getBillingWorkspaceData({
+      tenantId: access.tenant.id,
+      tenantSlug: access.tenant.slug,
+      actorRole: access.role,
+    }),
+    getEnabledModulesForTenant(access.tenant.id),
+  ]);
+
+  const hasPacks = enabledModules.effectiveEnabled.has("PACKS");
+  const activePacksByClient: Record<string, ClientPackSummaryDTO[]> = {};
+  if (hasPacks && data.pendingAppointments.length > 0) {
+    const apptClientIds = Array.from(
+      new Set(data.pendingAppointments.map((a) => a.clientId))
+    );
+    const map = await getActiveClientPacksMap(access.tenant.id, apptClientIds);
+    for (const [k, v] of map.entries()) {
+      activePacksByClient[k] = v;
+    }
+  }
 
   let ownerReports = null;
   if (access.role === "OWNER") {
@@ -142,6 +163,8 @@ export default async function BillingPage({
       data={data}
       initialAppointmentId={sp.appointmentId ?? null}
       ownerReports={ownerReports}
+      hasPacks={hasPacks}
+      activePacksByClient={activePacksByClient}
     />
   );
 }

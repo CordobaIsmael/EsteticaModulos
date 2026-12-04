@@ -6,6 +6,7 @@ import { getEnabledModulesForTenant, requireModule } from "@/core/modules/guards
 import { requireTenantAccess } from "@/core/tenant/context";
 import { getMyCabinAgenda } from "@/modules/agenda/service";
 import { ensureClinicalAlertProviderRegistered } from "@/modules/clinical-records/provider";
+import { ensurePacksProvidersRegistered } from "@/modules/packs/provider";
 import {
   addDaysToDateKey,
   getTenantDateKey,
@@ -30,6 +31,7 @@ export default async function MyAgendaPage({
   searchParams: Promise<{ date?: string }>;
 }) {
   ensureClinicalAlertProviderRegistered();
+  ensurePacksProvidersRegistered();
 
   const { slug } = await params;
   const sp = await searchParams;
