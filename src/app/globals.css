@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+:root {
+  --background: #faf9f7;
+  --foreground: #1c1f1e;
+  --card: #ffffff;
+  --card-foreground: #1c1f1e;
+  --popover: #ffffff;
+  --popover-foreground: #1c1f1e;
+  --primary: #1f5f5b;
+  --primary-foreground: #f8fbfb;
+  --secondary: #f1efeb;
+  --secondary-foreground: #262b29;
+  --muted: #f3f1ed;
+  --muted-foreground: #5c6360;
+  --accent: #eaf3f2;
+  --accent-foreground: #174946;
+  --destructive: #b91c1c;
+  --destructive-foreground: #fef2f2;
+  --border: #e6e2dc;
+  --input: #ddd8d0;
+  --ring: #1f5f5b;
+  --radius: 0.625rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --font-sans: var(--font-sans-app), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-mono-app), ui-monospace, monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+* {
+  border-color: var(--border);
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
