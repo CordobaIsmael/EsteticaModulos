@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { ArrowLeft, Lock } from "lucide-react";
 import { ClientsDirectory } from "@/app/t/[slug]/clients/clients-directory";
 import { ForbiddenError, ModuleDisabledError } from "@/core/errors";
-import { requireModule } from "@/core/modules/guards";
+import { getEnabledModulesForTenant, requireModule } from "@/core/modules/guards";
 import { requireTenantAccess } from "@/core/tenant/context";
 import { listClients } from "@/modules/clients/service";
 import { Button } from "@/shared/ui/button";
@@ -66,12 +66,21 @@ export default async function ClientsPage({
     throw error;
   }
 
-  const clients = await listClients({
-    tenantId: access.tenant.id,
-    actorRole: access.role,
-  });
+  const [clients, enabledModules] = await Promise.all([
+    listClients({
+      tenantId: access.tenant.id,
+      actorRole: access.role,
+    }),
+    getEnabledModulesForTenant(access.tenant.id),
+  ]);
 
   return (
-    <ClientsDirectory tenantSlug={access.tenant.slug} clients={clients} />
+    <ClientsDirectory
+      tenantSlug={access.tenant.slug}
+      clients={clients}
+      hasClinicalRecords={enabledModules.effectiveEnabled.has(
+        "CLINICAL_RECORDS"
+      )}
+    />
   );
 }

@@ -1,9 +1,11 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   CheckCircle2,
+  FileHeart,
   Mail,
   Phone,
   Search,
@@ -27,9 +29,11 @@ import { Label } from "@/shared/ui/label";
 export function ClientsDirectory({
   tenantSlug,
   clients,
+  hasClinicalRecords,
 }: {
   tenantSlug: string;
   clients: ClientDirectoryItem[];
+  hasClinicalRecords: boolean;
 }) {
   const [search, setSearch] = useState("");
   const [isPending, startTransition] = useTransition();
@@ -276,14 +280,26 @@ export function ClientsDirectory({
                         </p>
                       ) : null}
                     </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => loadForEdit(client)}
-                    >
-                      Editar
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {hasClinicalRecords ? (
+                        <Button asChild variant="secondary" size="sm">
+                          <Link
+                            href={`/t/${tenantSlug}/clients/${client.id}/clinical`}
+                          >
+                            <FileHeart className="h-3.5 w-3.5 text-primary" />
+                            Ficha clínica
+                          </Link>
+                        </Button>
+                      ) : null}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => loadForEdit(client)}
+                      >
+                        Editar
+                      </Button>
+                    </div>
                   </CardContent>
                 </Card>
               ))

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -10,6 +11,7 @@ import {
   Clock,
   Cpu,
   DoorOpen,
+  FileHeart,
   Link2,
   Play,
 } from "lucide-react";
@@ -27,11 +29,13 @@ export function CabinAgendaView({
   dateKey,
   professionalName,
   items,
+  hasClinicalRecords,
 }: {
   tenantSlug: string;
   dateKey: string;
   professionalName: string | null;
   items: CabinTurnItemDTO[];
+  hasClinicalRecords: boolean;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -202,7 +206,18 @@ export function CabinAgendaView({
                   </p>
                 ) : null}
 
-                <div className="flex gap-2 border-t border-border/70 pt-3">
+                <div className="flex flex-wrap gap-2 border-t border-border/70 pt-3">
+                  {hasClinicalRecords ? (
+                    <Button asChild variant="outline" size="sm">
+                      <Link
+                        href={`/t/${tenantSlug}/clients/${item.client.id}/clinical?appointmentItemId=${item.id}&serviceId=${item.serviceId}`}
+                      >
+                        <FileHeart className="h-4 w-4 text-primary" />
+                        Ficha clínica
+                      </Link>
+                    </Button>
+                  ) : null}
+
                   {item.itemStatus === "PENDING" ? (
                     <Button
                       type="button"

@@ -3,14 +3,15 @@ import { AppError } from "@/core/errors";
 import { LocalStorageProvider } from "@/core/storage/local-provider";
 import { inferAllowedMimeFromKey } from "@/core/storage/validation";
 import { requireTenantAccess } from "@/core/tenant/context";
+import { assertCanAccessSignedStorageKey } from "@/modules/clinical-records/access";
 
 /**
- * Lectura privada de comprobantes y archivos del tenant mediante URL firmada temporal.
+ * Lectura privada de archivos del tenant mediante URL firmada temporal.
  * Reglas de seguridad:
- * - Solo OWNER / RECEPTIONIST (y SUPER_ADMIN en Modo Soporte). PROFESSIONAL recibe 403.
- * - Valida que la clave comience estrictamente con `tenants/<tenantId>/`.
- * - Valida firma HMAC y expiración.
- * - Aplica allowlist de MIME y header `X-Content-Type-Options: nosniff`.
+ * - `tenants/<tenantId>/deposits/...`: solo OWNER / RECEPTIONIST / SUPER_ADMIN (PROFESSIONAL => 403).
+ * - `tenants/<tenantId>/clinical/<clientId>/...`: OWNER / RECEPTIONIST / SUPER_ADMIN, y PROFESSIONAL
+ *   únicamente si tiene turnos asignados con esa clienta (`assertCanAccessClientClinical`).
+ * - Valida firma HMAC + expiración + allowlist MIME + header `X-Content-Type-Options: nosniff`.
  */
 export async function GET(
   request: Request,
@@ -18,22 +19,22 @@ export async function GET(
 ) {
   try {
     const { slug } = await context.params;
-    const access = await requireTenantAccess(slug, {
-      roles: ["OWNER", "RECEPTIONIST"],
-    });
+    const access = await requireTenantAccess(slug);
 
     const { searchParams } = new URL(request.url);
     const key = searchParams.get("key") ?? "";
     const exp = Number(searchParams.get("exp") ?? "0");
     const sig = searchParams.get("sig") ?? "";
 
-    const expectedPrefix = `tenants/${access.tenant.id}/`;
-    if (!key.startsWith(expectedPrefix)) {
-      return NextResponse.json(
-        { error: "Acceso denegado a recurso de otro tenant.", code: "FORBIDDEN" },
-        { status: 403 }
-      );
-    }
+    await assertCanAccessSignedStorageKey({
+      auth: {
+        userId: access.user.id,
+        role: access.role,
+        isSuperAdmin: access.user.isSuperAdmin,
+      },
+      tenantId: access.tenant.id,
+      key,
+    });
 
     const provider = new LocalStorageProvider();
     if (!provider.verifySignedParams(key, exp, sig)) {

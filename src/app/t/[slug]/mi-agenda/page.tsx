@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import { Lock } from "lucide-react";
 import { CabinAgendaView } from "@/app/t/[slug]/mi-agenda/cabin-agenda";
 import { ModuleDisabledError } from "@/core/errors";
-import { requireModule } from "@/core/modules/guards";
+import { getEnabledModulesForTenant, requireModule } from "@/core/modules/guards";
 import { requireTenantAccess } from "@/core/tenant/context";
 import { getMyCabinAgenda } from "@/modules/agenda/service";
+import { ensureClinicalAlertProviderRegistered } from "@/modules/clinical-records/provider";
 import {
   addDaysToDateKey,
   getTenantDateKey,
@@ -28,6 +29,8 @@ export default async function MyAgendaPage({
   params: Promise<{ slug: string }>;
   searchParams: Promise<{ date?: string }>;
 }) {
+  ensureClinicalAlertProviderRegistered();
+
   const { slug } = await params;
   const sp = await searchParams;
 
@@ -67,13 +70,16 @@ export default async function MyAgendaPage({
     access.tenant.timezone
   );
 
-  const cabinData = await getMyCabinAgenda({
-    tenantId: access.tenant.id,
-    timezone: access.tenant.timezone,
-    userId: access.user.id,
-    rangeStartUtc,
-    rangeEndUtc,
-  });
+  const [cabinData, enabledModules] = await Promise.all([
+    getMyCabinAgenda({
+      tenantId: access.tenant.id,
+      timezone: access.tenant.timezone,
+      userId: access.user.id,
+      rangeStartUtc,
+      rangeEndUtc,
+    }),
+    getEnabledModulesForTenant(access.tenant.id),
+  ]);
 
   return (
     <CabinAgendaView
@@ -81,6 +87,9 @@ export default async function MyAgendaPage({
       dateKey={dateKey}
       professionalName={cabinData.professional?.name ?? null}
       items={cabinData.items}
+      hasClinicalRecords={enabledModules.effectiveEnabled.has(
+        "CLINICAL_RECORDS"
+      )}
     />
   );
 }

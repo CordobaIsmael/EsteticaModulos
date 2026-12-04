@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { ArrowLeft, Lock } from "lucide-react";
 import { AgendaWorkspace } from "@/app/t/[slug]/agenda/agenda-workspace";
 import { ForbiddenError, ModuleDisabledError } from "@/core/errors";
-import { requireModule } from "@/core/modules/guards";
+import { getEnabledModulesForTenant, requireModule } from "@/core/modules/guards";
 import { requireTenantAccess } from "@/core/tenant/context";
 import {
   getOrCreateAgendaPolicy,
@@ -13,6 +13,7 @@ import {
 } from "@/modules/agenda/service";
 import { getCatalogOverview } from "@/modules/catalog/service";
 import { listClients } from "@/modules/clients/service";
+import { ensureClinicalAlertProviderRegistered } from "@/modules/clinical-records/provider";
 import {
   addDaysToDateKey,
   getTenantDateKey,
@@ -39,6 +40,8 @@ export default async function AgendaPage({
   params: Promise<{ slug: string }>;
   searchParams: Promise<{ date?: string; range?: string; view?: string }>;
 }) {
+  ensureClinicalAlertProviderRegistered();
+
   const { slug } = await params;
   const sp = await searchParams;
 
@@ -106,26 +109,28 @@ export default async function AgendaPage({
     access.tenant.timezone
   );
 
-  const [appointments, catalog, clients, waitlist, policy] = await Promise.all([
-    getReceptionAgenda({
-      tenantId: access.tenant.id,
-      tenantSlug: access.tenant.slug,
-      timezone: access.tenant.timezone,
-      actorRole: access.role,
-      rangeStartUtc,
-      rangeEndUtc,
-    }),
-    getCatalogOverview(access.tenant.id),
-    listClients({
-      tenantId: access.tenant.id,
-      actorRole: access.role,
-    }),
-    listWaitlist({
-      tenantId: access.tenant.id,
-      actorRole: access.role,
-    }),
-    getOrCreateAgendaPolicy(access.tenant.id),
-  ]);
+  const [appointments, catalog, clients, waitlist, policy, enabledModules] =
+    await Promise.all([
+      getReceptionAgenda({
+        tenantId: access.tenant.id,
+        tenantSlug: access.tenant.slug,
+        timezone: access.tenant.timezone,
+        actorRole: access.role,
+        rangeStartUtc,
+        rangeEndUtc,
+      }),
+      getCatalogOverview(access.tenant.id),
+      listClients({
+        tenantId: access.tenant.id,
+        actorRole: access.role,
+      }),
+      listWaitlist({
+        tenantId: access.tenant.id,
+        actorRole: access.role,
+      }),
+      getOrCreateAgendaPolicy(access.tenant.id),
+      getEnabledModulesForTenant(access.tenant.id),
+    ]);
 
   return (
     <AgendaWorkspace
@@ -140,6 +145,9 @@ export default async function AgendaPage({
       catalog={catalog}
       clients={clients}
       waitlist={waitlist}
+      hasClinicalRecords={enabledModules.effectiveEnabled.has(
+        "CLINICAL_RECORDS"
+      )}
       policy={{
         depositHoldHours: policy.depositHoldHours,
         cancelWindowHours: policy.cancelWindowHours,

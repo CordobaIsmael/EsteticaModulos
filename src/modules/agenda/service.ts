@@ -1454,7 +1454,7 @@ export async function getReceptionAgenda(params: {
       items: {
         orderBy: { sortOrder: "asc" },
         include: {
-          service: { select: { id: true, name: true } },
+          service: { select: { id: true, name: true, requiresConsent: true } },
           professional: { select: { id: true, name: true, colorHex: true } },
           room: { select: { id: true, name: true } },
           equipments: {
@@ -1467,9 +1467,16 @@ export async function getReceptionAgenda(params: {
   });
 
   const clientIds = Array.from(new Set(appointments.map((a) => a.clientId)));
+  const clientRequiresConsentIds = new Set<string>();
+  for (const appt of appointments) {
+    if (appt.items.some((item) => item.service.requiresConsent)) {
+      clientRequiresConsentIds.add(appt.clientId);
+    }
+  }
   const clinicalAlertsMap = await getClinicalAlertBadgesForClients(
     params.tenantId,
-    clientIds
+    clientIds,
+    { clientRequiresConsentIds, now }
   );
   const storage = getStorageProvider();
 
@@ -1567,6 +1574,7 @@ export interface CabinTurnItemDTO {
   sortOrder: number;
   totalItemsInVisit: number;
   otherServiceNames: string[];
+  serviceId: string;
   serviceName: string;
   roomName: string | null;
   equipmentNames: string[];
@@ -1586,6 +1594,7 @@ export async function getMyCabinAgenda(params: {
   userId: string;
   rangeStartUtc: Date;
   rangeEndUtc: Date;
+  now?: Date;
 }): Promise<{
   professional: { id: string; name: string; colorHex: string } | null;
   hideClientContact: boolean;
@@ -1623,7 +1632,7 @@ export async function getMyCabinAgenda(params: {
       endAt: { gt: params.rangeStartUtc },
     },
     include: {
-      service: { select: { name: true } },
+      service: { select: { id: true, name: true, requiresConsent: true } },
       room: { select: { name: true } },
       equipments: {
         include: { equipment: { select: { name: true } } },
@@ -1659,9 +1668,16 @@ export async function getMyCabinAgenda(params: {
   const clientIds = Array.from(
     new Set(rows.map((r) => r.appointment.client.id))
   );
+  const clientRequiresConsentIds = new Set<string>();
+  for (const r of rows) {
+    if (r.service.requiresConsent) {
+      clientRequiresConsentIds.add(r.appointment.client.id);
+    }
+  }
   const clinicalAlertsMap = await getClinicalAlertBadgesForClients(
     params.tenantId,
-    clientIds
+    clientIds,
+    { clientRequiresConsentIds, now: params.now }
   );
 
   const items: CabinTurnItemDTO[] = rows.map((row) => {
@@ -1699,6 +1715,7 @@ export async function getMyCabinAgenda(params: {
       otherServiceNames: row.appointment.items
         .filter((it) => it.id !== row.id)
         .map((it) => it.service.name),
+      serviceId: row.service.id,
       serviceName: row.service.name,
       roomName: row.room?.name ?? null,
       equipmentNames: row.equipments.map((e) => e.equipment.name),

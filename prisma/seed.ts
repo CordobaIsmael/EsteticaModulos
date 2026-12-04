@@ -664,10 +664,100 @@ async function main() {
     update: {},
   });
 
+  // ============================================================================
+  // FASE 1B: CLINICAL_RECORDS (Política, perfil con 2 alertas rojas + revisión vencida, evolución previa y consentimiento vigente)
+  // ============================================================================
+  await prisma.tenantClinicalPolicy.upsert({
+    where: { tenantId: demoTenant.id },
+    create: {
+      tenantId: demoTenant.id,
+      healthReviewMaxMonths: 3,
+      defaultConsentValidityMonths: 12,
+    },
+    update: {},
+  });
+
+  const fourAndHalfMonthsAgo = new Date();
+  fourAndHalfMonthsAgo.setUTCDate(fourAndHalfMonthsAgo.getUTCDate() - 135);
+
+  await prisma.clientClinicalProfile.upsert({
+    where: {
+      tenantId_clientId: {
+        tenantId: demoTenant.id,
+        clientId: clientCamila.id,
+      },
+    },
+    create: {
+      tenantId: demoTenant.id,
+      clientId: clientCamila.id,
+      skinType: "SENSIBLE",
+      fitzpatrickType: "III",
+      generalNotes: "Piel reactiva en mejillas, evitar exfoliantes agresivos.",
+      knownAllergies: true,
+      knownAllergiesDetail: "Alergia al látex (usar guantes de nitrilo) y níquel.",
+      riskMedication: true,
+      riskMedicationDetail: "Corticoides tópicos hace 2 semanas.",
+      lastHealthReviewAt: fourAndHalfMonthsAgo,
+      lastHealthReviewByUserId: demoOwner.id,
+    },
+    update: {},
+  });
+
+  const priorSessionId = `seed_session_camila_${demoTenant.id}`;
+  const thirtyDaysAgo = new Date();
+  thirtyDaysAgo.setUTCDate(thirtyDaysAgo.getUTCDate() - 30);
+
+  await prisma.sessionRecord.upsert({
+    where: { id: priorSessionId },
+    create: {
+      id: priorSessionId,
+      tenantId: demoTenant.id,
+      clientId: clientCamila.id,
+      serviceId: svcLimpieza.id,
+      professionalId: profLaura.id,
+      performedAt: thirtyDaysAgo,
+      createdByUserId: lauraUser.id,
+      productsUsed: "Leche de limpieza sin fragancia, ácido hialurónico, gel neutro, FPS 50+",
+      machineParams: {
+        equipmentName: "Radiofrecuencia",
+        zone: "Rostro completo",
+        temperature: "40°C",
+        head: "Bipolar facial",
+        notes: "Potencia media-baja por piel sensible",
+      },
+      evolutionNotes:
+        "Excelente tolerancia. Leve eritema que cedió en 15 minutos. Recomendado evitar sol 48h.",
+    },
+    update: {},
+  });
+
+  const martinaConsentId = `seed_consent_martina_${demoTenant.id}`;
+  const signedRecent = new Date();
+  signedRecent.setUTCDate(signedRecent.getUTCDate() - 10);
+  const expiresNextYear = new Date(signedRecent.getTime());
+  expiresNextYear.setUTCMonth(expiresNextYear.getUTCMonth() + 12);
+
+  await prisma.clientConsent.upsert({
+    where: { id: martinaConsentId },
+    create: {
+      id: martinaConsentId,
+      tenantId: demoTenant.id,
+      clientId: clientMartina.id,
+      treatmentCategory: "GENERAL",
+      title: "Consentimiento Informado Estético General",
+      signedAt: signedRecent,
+      expiresAt: expiresNextYear,
+      notes: "Firmado en recepción en papel y archivado.",
+      isRevoked: false,
+      uploadedByUserId: receptionist.id,
+    },
+    update: {},
+  });
+
   const existingSeedAudit = await prisma.auditLog.findFirst({
     where: {
       tenantId: demoTenant.id,
-      action: "SEED_FASE1A_INITIALIZED",
+      action: "SEED_FASE1B_INITIALIZED",
       entity: "Tenant",
       entityId: demoTenant.id,
     },
@@ -679,24 +769,26 @@ async function main() {
       data: {
         tenantId: demoTenant.id,
         userId: superAdmin.id,
-        action: "SEED_FASE1A_INITIALIZED",
+        action: "SEED_FASE1B_INITIALIZED",
         entity: "Tenant",
         entityId: demoTenant.id,
         metadata: {
           laserEventDate: laserDateKey,
           chainedDemoDate: demoVisitDateKey,
+          clinicalDemoClient: clientCamila.id,
         },
       },
     });
   }
 
-  console.log("Seed idempotente (Fase 0 + Fase 1A) completado:");
+  console.log("Seed idempotente (Fase 0 + Fase 1A + Fase 1B) completado:");
   console.log(`  - SUPER_ADMIN:  ${superAdmin.email}`);
   console.log(`  - OWNER:        ${demoOwner.email} (vinculada a Professional)`);
   console.log(`  - RECEPTIONIST: ${receptionist.email}`);
   console.log(`  - PROFESSIONAL: ${lauraUser.email} / ${sofiUser.email}`);
   console.log(`  - Jornada Láser (Externa + Láser Soprano): ${laserDateKey}`);
   console.log(`  - Visita encadenada demo: ${demoVisitDateKey} 10:00–11:20`);
+  console.log("  - Ficha Clínica demo: Camila (2 alertas rojas + revisión vencida + evolución previa), Martina (consentimiento vigente)");
 }
 
 main()

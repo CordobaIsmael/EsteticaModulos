@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Role } from "@prisma/client";
 import {
@@ -12,6 +13,7 @@ import {
   ChevronRight,
   Clock,
   ExternalLink,
+  FileHeart,
   Link2,
   MessageCircle,
   Plus,
@@ -135,6 +137,7 @@ export function AgendaWorkspace({
   catalog,
   clients,
   waitlist,
+  hasClinicalRecords,
   policy,
 }: {
   tenantSlug: string;
@@ -148,6 +151,7 @@ export function AgendaWorkspace({
   catalog: CatalogData;
   clients: ClientDirectoryItem[];
   waitlist: WaitlistRow[];
+  hasClinicalRecords: boolean;
   policy: AgendaPolicyDTO;
 }) {
   const router = useRouter();
@@ -1556,6 +1560,16 @@ export function AgendaWorkspace({
 
               {/* Quick reception actions */}
               <div className="flex flex-wrap gap-2">
+                {hasClinicalRecords ? (
+                  <Button asChild size="sm" variant="secondary">
+                    <Link
+                      href={`/t/${tenantSlug}/clients/${selectedAppt.client.id}/clinical`}
+                    >
+                      <FileHeart className="h-3.5 w-3.5 text-primary" />
+                      Ficha clínica
+                    </Link>
+                  </Button>
+                ) : null}
                 <Button
                   type="button"
                   size="sm"
