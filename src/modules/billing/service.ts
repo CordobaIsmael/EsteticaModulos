@@ -11,8 +11,11 @@ import { prisma } from "@/core/db/prisma";
 import { AppError, ForbiddenError, ValidationError } from "@/core/errors";
 import {
   consumePackForAppointmentItemInTx,
+  deductInventoryForSaleInTx,
   getActivePackCoverageForAppointmentItems,
+  notifyInventoryAppointmentItemCompletedInTx,
   redeemGiftCardForSalePaymentInTx,
+  restoreInventoryForVoidedSaleInTx,
   reverseGiftCardRedemptionsForSaleInTx,
   syncPackPaidCentsForSaleInTx,
 } from "@/core/modules/contracts";
@@ -1075,6 +1078,26 @@ export async function createSaleWithPayments(params: {
       },
     });
 
+    // Descuento 1-a-1 de stock RESALE vía contrato desacoplado INVENTORY
+    const resaleProductLines = saleItemCreates
+      .filter((it) => it.itemType === "PRODUCT" && Boolean(it.productId))
+      .map((it) => ({
+        productId: it.productId!,
+        quantity: it.quantity,
+        description: it.description,
+      }));
+    if (resaleProductLines.length > 0) {
+      await deductInventoryForSaleInTx(
+        {
+          tenantId: params.tenantId,
+          saleId: sale.id,
+          lines: resaleProductLines,
+          actorUserId: params.actorUserId,
+        },
+        tx
+      );
+    }
+
     const { totalAppliedNewCents, totalCollectedNewCents } =
       await processPaymentLinesInTx({
         tx,
@@ -1118,6 +1141,14 @@ export async function createSaleWithPayments(params: {
       }
       if (data.markAppointmentCompleted && finalStatus === "PAID") {
         updateData.status = "COMPLETED";
+        const itemsToComplete = await tx.appointmentItem.findMany({
+          where: {
+            tenantId: params.tenantId,
+            appointmentId: data.appointmentId,
+            itemStatus: { not: "CANCELLED" },
+          },
+          select: { id: true, serviceId: true },
+        });
         await tx.appointmentItem.updateMany({
           where: {
             tenantId: params.tenantId,
@@ -1126,6 +1157,17 @@ export async function createSaleWithPayments(params: {
           },
           data: { itemStatus: "COMPLETED" },
         });
+        for (const it of itemsToComplete) {
+          await notifyInventoryAppointmentItemCompletedInTx(
+            {
+              tenantId: params.tenantId,
+              appointmentItemId: it.id,
+              serviceId: it.serviceId,
+              actorUserId: params.actorUserId,
+            },
+            tx
+          );
+        }
       }
       if (Object.keys(updateData).length > 0) {
         await tx.appointment.update({
@@ -1303,6 +1345,17 @@ export async function voidSale(params: {
 
     // Revertir canjes de Gift Card / Voucher si existieran (contrato desacoplado PACKS)
     await reverseGiftCardRedemptionsForSaleInTx(
+      {
+        tenantId: params.tenantId,
+        saleId: sale.id,
+        actorUserId: params.actorUserId,
+        reason,
+      },
+      tx
+    );
+
+    // Reintegrar stock RESALE vendido en esta venta (contrato desacoplado INVENTORY)
+    await restoreInventoryForVoidedSaleInTx(
       {
         tenantId: params.tenantId,
         saleId: sale.id,
@@ -1496,6 +1549,7 @@ export async function getBillingWorkspaceData(params: {
     pendingAppointments,
     clients,
     services,
+    professionals,
   ] = await Promise.all([
     getOrCreatePaymentMethodConfigs(params.tenantId),
     prisma.cashRegisterSession.findFirst({
@@ -1563,6 +1617,11 @@ export async function getBillingWorkspaceData(params: {
     prisma.service.findMany({
       where: { tenantId: params.tenantId, isActive: true },
       select: { id: true, name: true, priceCents: true },
+      orderBy: { name: "asc" },
+    }),
+    prisma.professional.findMany({
+      where: { tenantId: params.tenantId, isActive: true },
+      select: { id: true, name: true },
       orderBy: { name: "asc" },
     }),
   ]);
@@ -1723,6 +1782,7 @@ export async function getBillingWorkspaceData(params: {
       name: s.name,
       priceCents: bigintCentsToSafeNumber(s.priceCents),
     })),
+    professionals,
     realCashflowMethods: REAL_CASHFLOW_PAYMENT_METHODS,
   };
 }

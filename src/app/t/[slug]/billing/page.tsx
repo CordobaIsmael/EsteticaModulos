@@ -11,6 +11,11 @@ import {
   getBillingRangeReport,
   getBillingWorkspaceData,
 } from "@/modules/billing/service";
+import { ensureInventoryProvidersRegistered } from "@/modules/inventory/provider";
+import {
+  listResaleProductsForPos,
+  type ResaleProductPosDTO,
+} from "@/modules/inventory/service";
 import { ensurePacksProvidersRegistered } from "@/modules/packs/provider";
 import {
   getActiveClientPacksMap,
@@ -43,6 +48,7 @@ export default async function BillingPage({
 }) {
   ensureBillingAgendaHookRegistered();
   ensurePacksProvidersRegistered();
+  ensureInventoryProvidersRegistered();
 
   const { slug } = await params;
   const sp = await searchParams;
@@ -96,6 +102,7 @@ export default async function BillingPage({
   ]);
 
   const hasPacks = enabledModules.effectiveEnabled.has("PACKS");
+  const hasInventory = enabledModules.effectiveEnabled.has("INVENTORY");
   const activePacksByClient: Record<string, ClientPackSummaryDTO[]> = {};
   if (hasPacks && data.pendingAppointments.length > 0) {
     const apptClientIds = Array.from(
@@ -106,6 +113,10 @@ export default async function BillingPage({
       activePacksByClient[k] = v;
     }
   }
+
+  const resaleProducts: ResaleProductPosDTO[] = hasInventory
+    ? await listResaleProductsForPos(access.tenant.id)
+    : [];
 
   let ownerReports = null;
   if (access.role === "OWNER") {
@@ -165,6 +176,8 @@ export default async function BillingPage({
       ownerReports={ownerReports}
       hasPacks={hasPacks}
       activePacksByClient={activePacksByClient}
+      hasInventory={hasInventory}
+      resaleProducts={resaleProducts}
     />
   );
 }

@@ -5,6 +5,7 @@ import { AppError } from "@/core/errors";
 import { requireModule } from "@/core/modules/guards";
 import { requireTenantAccess } from "@/core/tenant/context";
 import { updateAppointmentItemStatus } from "@/modules/agenda/service";
+import { ensureInventoryProvidersRegistered } from "@/modules/inventory/provider";
 import type { ActionResult } from "@/shared/types";
 
 export async function updateMyCabinItemStatusAction(
@@ -13,6 +14,7 @@ export async function updateMyCabinItemStatusAction(
   nextStatus: "IN_PROGRESS" | "COMPLETED"
 ): Promise<ActionResult> {
   try {
+    ensureInventoryProvidersRegistered();
     const access = await requireTenantAccess(slug);
     await requireModule(access.tenant.id, "AGENDA");
 
@@ -25,6 +27,7 @@ export async function updateMyCabinItemStatusAction(
 
     revalidatePath(`/t/${slug}/mi-agenda`);
     revalidatePath(`/t/${slug}/agenda`);
+    revalidatePath(`/t/${slug}/inventory`);
 
     return {
       ok: true,

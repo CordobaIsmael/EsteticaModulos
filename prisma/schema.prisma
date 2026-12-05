@@ -77,6 +77,11 @@ model Tenant {
   giftCardRedemptions       GiftCardRedemption[]
   consentTemplates          ConsentTemplate[]
   consentRequests           ConsentRequest[]
+  inventoryItems            InventoryItem[]
+  serviceConsumables        ServiceConsumable[]
+  stockMovements            StockMovement[]
+  retentionPolicy           TenantRetentionPolicy?
+  retentionContactLogs      RetentionContactLog[]
 }
 
 model User {
@@ -110,6 +115,8 @@ model User {
   createdGiftCards            GiftCard[]                @relation("GiftCardCreator")
   recordedGiftCardRedemptions GiftCardRedemption[]      @relation("GiftCardRedemptionRecorder")
   createdConsentRequests      ConsentRequest[]          @relation("ConsentRequestCreator")
+  createdStockMovements       StockMovement[]           @relation("StockMovementCreator")
+  retentionContactLogs        RetentionContactLog[]     @relation("RetentionContactAuthor")
 }
 
 model Session {
@@ -325,9 +332,11 @@ model Service {
   waitlistEntries  WaitlistEntry[]
   sessionRecords   SessionRecord[]
   saleItems        SaleItem[]
-  packTemplates    PackTemplate[]
-  clientPacks      ClientPack[]
-  giftCards        GiftCard[]
+  packTemplates        PackTemplate[]
+  clientPacks          ClientPack[]
+  giftCards            GiftCard[]
+  serviceConsumables   ServiceConsumable[]
+  retentionContactLogs RetentionContactLog[]
 
   @@index([tenantId, isActive])
   @@index([tenantId, category])
@@ -389,20 +398,21 @@ model Client {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
-  tenant              Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  appointments        Appointment[]
-  waitlistEntries     WaitlistEntry[]
-  clinicalProfiles    ClientClinicalProfile[]
-  sessionRecords      SessionRecord[]
-  sessionPhotos       SessionPhoto[]
-  clientConsents      ClientConsent[]
-  sales               Sale[]
-  walletTransactions  ClientWalletTransaction[]
-  clientPacks         ClientPack[]
-  purchasedGiftCards  GiftCard[]                @relation("GiftCardPurchaserClient")
-  receivedGiftCards   GiftCard[]                @relation("GiftCardRecipientClient")
-  giftCardRedemptions GiftCardRedemption[]
-  consentRequests     ConsentRequest[]
+  tenant               Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointments         Appointment[]
+  waitlistEntries      WaitlistEntry[]
+  clinicalProfiles     ClientClinicalProfile[]
+  sessionRecords       SessionRecord[]
+  sessionPhotos        SessionPhoto[]
+  clientConsents       ClientConsent[]
+  sales                Sale[]
+  walletTransactions   ClientWalletTransaction[]
+  clientPacks          ClientPack[]
+  purchasedGiftCards   GiftCard[]                @relation("GiftCardPurchaserClient")
+  receivedGiftCards    GiftCard[]                @relation("GiftCardRecipientClient")
+  giftCardRedemptions  GiftCardRedemption[]
+  consentRequests      ConsentRequest[]
+  retentionContactLogs RetentionContactLog[]
 
   @@index([tenantId, phone])
   @@index([tenantId, lastName, firstName])
@@ -1171,4 +1181,138 @@ model GiftCardRedemption {
 
   @@index([tenantId, giftCardId])
   @@index([tenantId, saleId])
+}
+
+// ============================================================================
+// FASE 3A: INVENTORY (STOCK 3 CATEGORÍAS + KARDEX + CONSUMIBLES POR SERVICIO)
+// ============================================================================
+
+enum InventoryItemKind {
+  RESALE
+  CABIN_BULK
+  CABIN_UNIT
+}
+
+enum StockMovementType {
+  PURCHASE_IN
+  SALE_OUT
+  SALE_VOID_IN
+  CABIN_OPEN_OUT
+  SESSION_CONSUMABLE_OUT
+  MANUAL_ADJUSTMENT
+}
+
+model InventoryItem {
+  id             String            @id @default(cuid())
+  tenantId       String
+  name           String
+  sku            String?
+  brand          String?
+  category       String?
+  kind           InventoryItemKind
+  unitLabel      String            @default("Unidad")
+  currentStock   Int               @default(0)
+  minStock       Int               @default(0)
+  costCents      BigInt?
+  salePriceCents BigInt?
+  isActive       Boolean           @default(true)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  tenant             Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  serviceConsumables ServiceConsumable[]
+  movements          StockMovement[]
+
+  @@index([tenantId, kind, isActive])
+  @@index([tenantId, currentStock])
+}
+
+model ServiceConsumable {
+  id                 String   @id @default(cuid())
+  tenantId           String
+  serviceId          String
+  inventoryItemId    String
+  quantityPerSession Int      @default(1)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  tenant        Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  service       Service       @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, serviceId, inventoryItemId])
+  @@index([tenantId, serviceId])
+  @@index([tenantId, inventoryItemId])
+}
+
+model StockMovement {
+  id              String            @id @default(cuid())
+  tenantId        String
+  inventoryItemId String
+  type            StockMovementType
+  quantityDelta   Int
+  stockAfter      Int
+  unitCostCents   BigInt?
+  referenceType   String?
+  referenceId     String?
+  notes           String?
+  createdByUserId String
+  createdAt       DateTime          @default(now())
+
+  tenant        Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  createdByUser User          @relation("StockMovementCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, inventoryItemId, createdAt])
+  @@index([tenantId, referenceType, referenceId])
+}
+
+// ============================================================================
+// FASE 3A: RETENTION (FIDELIZACIÓN, INACTIVAS, RETOQUES, CUMPLEAÑOS)
+// ============================================================================
+
+enum RetentionCampaignType {
+  INACTIVE
+  TOUCHUP
+  BIRTHDAY
+}
+
+enum RetentionChannel {
+  WHATSAPP_LINK
+}
+
+model TenantRetentionPolicy {
+  id                       String   @id @default(cuid())
+  tenantId                 String   @unique
+  inactiveWarningDays      Int      @default(30)
+  inactiveCriticalDays     Int      @default(60)
+  touchupLeadDays          Int      @default(5)
+  birthdayLookaheadDays    Int      @default(7)
+  whatsappInactiveTemplate String   @default("¡Hola {{clienta}}! Hace {{dias_sin_venir}} días que no te vemos por {{estetica}} desde tu último turno de {{ultimo_servicio}}. ¿Te gustaría reservar un espacio esta semana?")
+  whatsappTouchupTemplate  String   @default("¡Hola {{clienta}}! Ya pasaron {{dias_desde_sesion}} días desde tu última sesión de {{servicio}} (recomendamos repetir cada {{dias_recomendados}} días). ¿Coordinamos tu retoque en {{estetica}}?")
+  whatsappBirthdayTemplate String   @default("¡Muy feliz cumpleaños {{clienta}}! 🎉 Desde {{estetica}} te deseamos un día hermoso y queremos regalarte un mimo especial en tu próxima visita.")
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+model RetentionContactLog {
+  id                String                @id @default(cuid())
+  tenantId          String
+  clientId          String
+  campaignType      RetentionCampaignType
+  serviceId         String?
+  channel           RetentionChannel      @default(WHATSAPP_LINK)
+  messagePreview    String
+  contactedByUserId String
+  contactedAt       DateTime              @default(now())
+
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  client          Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  service         Service? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  contactedByUser User     @relation("RetentionContactAuthor", fields: [contactedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, clientId, campaignType, contactedAt])
+  @@index([tenantId, contactedAt])
 }

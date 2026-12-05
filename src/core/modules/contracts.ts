@@ -166,7 +166,7 @@ export async function notifyBillingDepositConvertedToCredit(
 
 async function isModuleEnabledInTx(
   tenantId: string,
-  moduleKey: "PACKS" | "BILLING",
+  moduleKey: "PACKS" | "BILLING" | "INVENTORY",
   tx: Prisma.TransactionClient
 ): Promise<boolean> {
   const rows = await tx.tenantModule.findMany({
@@ -515,6 +515,121 @@ export async function addBillingPaymentToPackSaleInTx(
   if (!registeredBillingPacksBridgeProvider) return null;
   if (!(await isModuleEnabledInTx(params.tenantId, "BILLING", tx))) return null;
   return registeredBillingPacksBridgeProvider.addPaymentToPackSaleInTx(
+    params,
+    tx
+  );
+}
+
+// ============================================================================
+// CONTRATOS DESACOPLADOS INVENTORY <-> BILLING e INVENTORY <-> AGENDA (Fase 3A)
+// ============================================================================
+
+export interface InventorySaleLineInput {
+  productId: string;
+  quantity: number;
+  description: string;
+}
+
+export interface InventoryBillingHookProvider {
+  deductResaleItemsForSaleInTx(
+    params: {
+      tenantId: string;
+      saleId: string;
+      lines: readonly InventorySaleLineInput[];
+      actorUserId: string;
+    },
+    tx: Prisma.TransactionClient
+  ): Promise<void>;
+
+  restoreResaleItemsForVoidedSaleInTx(
+    params: {
+      tenantId: string;
+      saleId: string;
+      actorUserId: string;
+      reason: string;
+    },
+    tx: Prisma.TransactionClient
+  ): Promise<void>;
+}
+
+let registeredInventoryBillingHookProvider: InventoryBillingHookProvider | null =
+  null;
+
+export function registerInventoryBillingHookProvider(
+  provider: InventoryBillingHookProvider | null
+): void {
+  registeredInventoryBillingHookProvider = provider;
+}
+
+export async function deductInventoryForSaleInTx(
+  params: {
+    tenantId: string;
+    saleId: string;
+    lines: readonly InventorySaleLineInput[];
+    actorUserId: string;
+  },
+  tx: Prisma.TransactionClient
+): Promise<void> {
+  if (!registeredInventoryBillingHookProvider || params.lines.length === 0) {
+    return;
+  }
+  if (!(await isModuleEnabledInTx(params.tenantId, "INVENTORY", tx))) return;
+  await registeredInventoryBillingHookProvider.deductResaleItemsForSaleInTx(
+    params,
+    tx
+  );
+}
+
+export async function restoreInventoryForVoidedSaleInTx(
+  params: {
+    tenantId: string;
+    saleId: string;
+    actorUserId: string;
+    reason: string;
+  },
+  tx: Prisma.TransactionClient
+): Promise<void> {
+  if (!registeredInventoryBillingHookProvider) return;
+  if (!(await isModuleEnabledInTx(params.tenantId, "INVENTORY", tx))) return;
+  await registeredInventoryBillingHookProvider.restoreResaleItemsForVoidedSaleInTx(
+    params,
+    tx
+  );
+}
+
+export interface InventoryAgendaHookProvider {
+  consumeUnitItemsForCompletedAppointmentItemInTx(
+    params: {
+      tenantId: string;
+      appointmentItemId: string;
+      serviceId: string;
+      actorUserId: string;
+    },
+    tx: Prisma.TransactionClient
+  ): Promise<void>;
+}
+
+let registeredInventoryAgendaHookProvider: InventoryAgendaHookProvider | null =
+  null;
+
+export function registerInventoryAgendaHookProvider(
+  provider: InventoryAgendaHookProvider | null
+): void {
+  registeredInventoryAgendaHookProvider = provider;
+}
+
+export async function notifyInventoryAppointmentItemCompletedInTx(
+  params: {
+    tenantId: string;
+    appointmentItemId: string;
+    serviceId: string;
+    actorUserId: string;
+  },
+  tx: Prisma.TransactionClient
+): Promise<void> {
+  if (!registeredInventoryAgendaHookProvider) return;
+  if (!(await isModuleEnabledInTx(params.tenantId, "INVENTORY", tx))) return;
+  await registeredInventoryAgendaHookProvider.consumeUnitItemsForCompletedAppointmentItemInTx(
     params,
     tx
   );

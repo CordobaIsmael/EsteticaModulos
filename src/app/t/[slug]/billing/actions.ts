@@ -19,6 +19,7 @@ import {
   voidExpense,
   voidSale,
 } from "@/modules/billing/service";
+import { ensureInventoryProvidersRegistered } from "@/modules/inventory/provider";
 import { ensurePacksProvidersRegistered } from "@/modules/packs/provider";
 import { bigintCentsToSafeNumber, parseMajorToCents } from "@/shared/lib/money";
 import type { ActionResult } from "@/shared/types";
@@ -39,6 +40,7 @@ function toError(error: unknown): string {
 async function guardBilling(slug: string, ownerOnly = false) {
   ensureBillingProvidersRegistered();
   ensurePacksProvidersRegistered();
+  ensureInventoryProvidersRegistered();
   const access = await requireTenantAccess(slug, {
     roles: ownerOnly ? ["OWNER"] : ["OWNER", "RECEPTIONIST"],
   });
@@ -51,6 +53,7 @@ function revalidateBilling(slug: string) {
   revalidatePath(`/t/${slug}/agenda`);
   revalidatePath(`/t/${slug}/clients`);
   revalidatePath(`/t/${slug}/packs`);
+  revalidatePath(`/t/${slug}/inventory`);
 }
 
 export async function openCashRegisterAction(
@@ -113,6 +116,8 @@ export async function createSaleAction(
     packCoverages?: Record<string, string>;
     items: Array<{
       itemType: SaleItemType;
+      productId?: string | null;
+      professionalId?: string | null;
       description: string;
       quantity: number;
       unitListPriceMajor: string;
@@ -134,6 +139,8 @@ export async function createSaleAction(
 
     const parsedItems = payload.items.map((it) => ({
       itemType: it.itemType,
+      productId: it.productId || null,
+      professionalId: it.professionalId || null,
       description: it.description,
       quantity: it.quantity,
       unitListPriceCents: bigintCentsToSafeNumber(

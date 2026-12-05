@@ -19,6 +19,8 @@ const DEMO_ENABLED_MODULES: ReadonlySet<ModuleKey> = new Set<ModuleKey>([
   "CLINICAL_RECORDS",
   "PACKS",
   "BILLING",
+  "INVENTORY",
+  "RETENTION",
 ]);
 
 const TENANT_TZ = "America/Argentina/Buenos_Aires";
@@ -959,10 +961,193 @@ async function main() {
     update: {},
   });
 
+  // ============================================================================
+  // FASE 3A: INVENTORY (2 RESALE, 2 CABIN_BULK, 1 CABIN_UNIT vinculado a Dermapen)
+  // ============================================================================
+  await prisma.inventoryItem.upsert({
+    where: { id: `seed_inv_solar_${demoTenant.id}` },
+    create: {
+      id: `seed_inv_solar_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Protector Solar FPS 50 Toque Seco",
+      sku: "SK-FPS50",
+      brand: "Dermaglós Pro",
+      category: "Skincare",
+      kind: "RESALE",
+      unitLabel: "Frasco",
+      currentStock: 6,
+      minStock: 3,
+      costCents: 1500000n,
+      salePriceCents: 2800000n, // $28.000
+      isActive: true,
+    },
+    update: {},
+  });
+
+  await prisma.inventoryItem.upsert({
+    where: { id: `seed_inv_vitc_${demoTenant.id}` },
+    create: {
+      id: `seed_inv_vitc_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Serum Vitamina C 15%",
+      sku: "SK-VITC15",
+      brand: "Lidherma",
+      category: "Skincare",
+      kind: "RESALE",
+      unitLabel: "Frasco",
+      currentStock: 2, // <= minStock 3 -> alerta amarilla
+      minStock: 3,
+      costCents: 1850000n,
+      salePriceCents: 3400000n, // $34.000
+      isActive: true,
+    },
+    update: {},
+  });
+
+  await prisma.inventoryItem.upsert({
+    where: { id: `seed_inv_gel_${demoTenant.id}` },
+    create: {
+      id: `seed_inv_gel_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Gel Neutro Conductor 1L",
+      category: "Aparatología",
+      kind: "CABIN_BULK",
+      unitLabel: "Envase 1L",
+      currentStock: 4,
+      minStock: 2,
+      costCents: 450000n,
+      isActive: true,
+    },
+    update: {},
+  });
+
+  await prisma.inventoryItem.upsert({
+    where: { id: `seed_inv_gloves_${demoTenant.id}` },
+    create: {
+      id: `seed_inv_gloves_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Guantes Nitrilo Caja x100",
+      category: "Descartables",
+      kind: "CABIN_BULK",
+      unitLabel: "Caja x100",
+      currentStock: 1, // <= minStock 2 -> alerta amarilla
+      minStock: 2,
+      costCents: 980000n,
+      isActive: true,
+    },
+    update: {},
+  });
+
+  const invCartridge = await prisma.inventoryItem.upsert({
+    where: { id: `seed_inv_dermapen_cart_${demoTenant.id}` },
+    create: {
+      id: `seed_inv_dermapen_cart_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      name: "Cartucho Descartable Dermapen",
+      category: "Aparatología",
+      kind: "CABIN_UNIT",
+      unitLabel: "Cartucho",
+      currentStock: 5,
+      minStock: 3,
+      costCents: 320000n,
+      isActive: true,
+    },
+    update: {},
+  });
+
+  await prisma.serviceConsumable.upsert({
+    where: {
+      tenantId_serviceId_inventoryItemId: {
+        tenantId: demoTenant.id,
+        serviceId: svcDermapen.id,
+        inventoryItemId: invCartridge.id,
+      },
+    },
+    create: {
+      tenantId: demoTenant.id,
+      serviceId: svcDermapen.id,
+      inventoryItemId: invCartridge.id,
+      quantityPerSession: 1,
+    },
+    update: { quantityPerSession: 1 },
+  });
+
+  // ============================================================================
+  // FASE 3A: RETENTION (Política + clienta inactiva 45d + cumpleaños en 3 días)
+  // ============================================================================
+  await prisma.tenantRetentionPolicy.upsert({
+    where: { tenantId: demoTenant.id },
+    create: { tenantId: demoTenant.id },
+    update: {},
+  });
+
+  // Cumpleaños de Martina Silva en +3 días (en 1994) para ver en Radar Cumpleaños
+  const birthdayIn3Key = addDaysToDateKey(todayKey, 3);
+  const martinaBirthKey = `1994-${birthdayIn3Key.slice(5)}`;
+  await prisma.client.update({
+    where: { id: clientMartina.id },
+    data: { birthDate: parseDateKeyToUtcMidnight(martinaBirthKey) },
+  });
+
+  // Clienta inactiva hace 45 días sin turno futuro (para ver en Inactivas y Retoques)
+  const clientValentina = await prisma.client.upsert({
+    where: { id: `seed_client_valentina_${demoTenant.id}` },
+    create: {
+      id: `seed_client_valentina_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      firstName: "Valentina",
+      lastName: "Morales",
+      phone: "+54 9 11 5555-3003",
+      email: "valentina.morales@ejemplo.local",
+      notes: "Clienta demo para radar de inactivas (45d) y retoques.",
+      isActive: true,
+    },
+    update: { isActive: true },
+  });
+
+  const inactiveDateKey = addDaysToDateKey(todayKey, -45);
+  const inactiveStartUtc = tenantDateTimeToUtc(inactiveDateKey, "11:00", TENANT_TZ);
+  const inactiveEndUtc = tenantDateTimeToUtc(inactiveDateKey, "11:50", TENANT_TZ);
+  const inactiveApptId = `seed_appt_inactive_valentina_${demoTenant.id}`;
+
+  await prisma.appointment.upsert({
+    where: { id: inactiveApptId },
+    create: {
+      id: inactiveApptId,
+      tenantId: demoTenant.id,
+      clientId: clientValentina.id,
+      startsAt: inactiveStartUtc,
+      endsAt: inactiveEndUtc,
+      status: "COMPLETED",
+      expectedDepositCents: 0n,
+      paidDepositCents: 0n,
+      depositStatus: "NOT_REQUIRED",
+      notes: "Visita histórica completada hace 45 días (demo Retención).",
+      items: {
+        create: [
+          {
+            id: `seed_appt_item_inactive_valentina_${demoTenant.id}`,
+            tenantId: demoTenant.id,
+            sortOrder: 0,
+            serviceId: svcLimpieza.id,
+            professionalId: profLaura.id,
+            roomId: room1.id,
+            startAt: inactiveStartUtc,
+            endAt: inactiveEndUtc,
+            bufferAfterMin: 10,
+            itemStatus: "COMPLETED",
+            listPriceCents: svcLimpieza.priceCents,
+          },
+        ],
+      },
+    },
+    update: {},
+  });
+
   const existingSeedAudit = await prisma.auditLog.findFirst({
     where: {
       tenantId: demoTenant.id,
-      action: "SEED_FASE2_INITIALIZED",
+      action: "SEED_FASE3A_INITIALIZED",
       entity: "Tenant",
       entityId: demoTenant.id,
     },
@@ -974,7 +1159,7 @@ async function main() {
       data: {
         tenantId: demoTenant.id,
         userId: superAdmin.id,
-        action: "SEED_FASE2_INITIALIZED",
+        action: "SEED_FASE3A_INITIALIZED",
         entity: "Tenant",
         entityId: demoTenant.id,
         metadata: {
@@ -984,12 +1169,13 @@ async function main() {
           openCashSessionId: openCashSession.id,
           martinaPackId: martinaPack.id,
           demoGiftCardCode: "GIFT-DEMO-2026",
+          inactiveDemoClient: clientValentina.id,
         },
       },
     });
   }
 
-  console.log("Seed idempotente (Fase 0 + Fase 1A + Fase 1B + Fase 1C + Fase 2) completado:");
+  console.log("Seed idempotente (Fase 0 + Fase 1A + Fase 1B + Fase 1C + Fase 2 + Fase 3A) completado:");
   console.log(`  - SUPER_ADMIN:  ${superAdmin.email}`);
   console.log(`  - OWNER:        ${demoOwner.email} (${demoOwner.name}, vinculada a Professional)`);
   console.log(`  - RECEPTIONIST: ${receptionist.email}`);
@@ -999,6 +1185,8 @@ async function main() {
   console.log("  - Ficha Clínica demo: Camila (2 alertas rojas + revisión vencida + evolución previa), Martina (consentimiento vigente)");
   console.log("  - Caja demo: ABIERTA con $20.000 cambio inicial, medios (-10% Efectivo, +15% Crédito) y 1 gasto chico ($4.500)");
   console.log("  - Packs & Gift Cards demo: 2 plantillas, Pack Martina (1/6 usada, 5 disp.), Gift Card GIFT-DEMO-2026 ($25.000), 2 plantillas de consentimiento digital");
+  console.log("  - Stock demo: 2 RESALE (1 en alerta), 2 CABIN_BULK (1 en alerta), 1 CABIN_UNIT (Cartucho Dermapen vinculado a Dermapen)");
+  console.log(`  - Retención demo: Valentina inactiva hace 45d (${inactiveDateKey}, Limpieza facial) + Martina cumple en 3 días (${birthdayIn3Key})`);
 }
 
 main()

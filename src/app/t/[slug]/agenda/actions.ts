@@ -24,6 +24,7 @@ import {
   type WaitlistMatchDTO,
 } from "@/modules/agenda/service";
 import { ensureBillingAgendaHookRegistered } from "@/modules/billing/provider";
+import { ensureInventoryProvidersRegistered } from "@/modules/inventory/provider";
 import { ensurePacksProvidersRegistered } from "@/modules/packs/provider";
 import { tenantDateTimeToUtc } from "@/shared/lib/date";
 import { bigintCentsToSafeNumber, parseMajorToCents } from "@/shared/lib/money";
@@ -31,6 +32,7 @@ import type { ActionResult } from "@/shared/types";
 
 ensureBillingAgendaHookRegistered();
 ensurePacksProvidersRegistered();
+ensureInventoryProvidersRegistered();
 
 function toError(error: unknown): string {
   if (error instanceof z.ZodError) {

@@ -61,6 +61,8 @@ type BillingTab = "cash" | "pos" | "expenses" | "history";
 
 interface ExtraItemDraft {
   itemType: SaleItemType;
+  productId?: string | null;
+  professionalId?: string | null;
   description: string;
   quantity: number;
   unitListPriceMajor: string;
@@ -99,6 +101,8 @@ export function BillingWorkspace({
   ownerReports,
   hasPacks = false,
   activePacksByClient = {},
+  hasInventory = false,
+  resaleProducts = [],
 }: {
   tenantSlug: string;
   timezone: string;
@@ -122,6 +126,16 @@ export function BillingWorkspace({
       totalSessions: number;
     }>
   >;
+  hasInventory?: boolean;
+  resaleProducts?: Array<{
+    id: string;
+    name: string;
+    brand: string | null;
+    unitLabel: string;
+    currentStock: number;
+    minStock: number;
+    salePriceCents: number;
+  }>;
 }) {
   const isOwner = role === "OWNER";
   const [activeTab, setActiveTab] = useState<BillingTab>(
@@ -870,82 +884,161 @@ export function BillingWorkspace({
                 {extraItems.map((it, idx) => (
                   <div
                     key={idx}
-                    className="grid gap-2 rounded-lg border border-border bg-background p-2.5 sm:grid-cols-12"
+                    className="space-y-2 rounded-lg border border-border bg-background p-2.5"
                   >
-                    <select
-                      value={it.itemType}
-                      onChange={(e) =>
-                        setExtraItems((prev) =>
-                          prev.map((x, i) =>
-                            i === idx
-                              ? {
-                                  ...x,
-                                  itemType: e.target.value as SaleItemType,
-                                }
-                              : x
+                    <div className="grid gap-2 sm:grid-cols-12">
+                      <select
+                        value={it.itemType}
+                        onChange={(e) =>
+                          setExtraItems((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? {
+                                    ...x,
+                                    itemType: e.target.value as SaleItemType,
+                                    productId:
+                                      e.target.value === "PRODUCT"
+                                        ? x.productId
+                                        : null,
+                                  }
+                                : x
+                            )
                           )
-                        )
-                      }
-                      className="h-9 rounded-md border border-input bg-card px-2 text-xs sm:col-span-3"
-                    >
-                      <option value="PRODUCT">Producto</option>
-                      <option value="SERVICE">Servicio</option>
-                      <option value="OTHER">Otro</option>
-                    </select>
-                    <Input
-                      value={it.description}
-                      onChange={(e) =>
-                        setExtraItems((prev) =>
-                          prev.map((x, i) =>
-                            i === idx
-                              ? { ...x, description: e.target.value }
-                              : x
+                        }
+                        className="h-9 rounded-md border border-input bg-card px-2 text-xs sm:col-span-3"
+                      >
+                        <option value="PRODUCT">Producto</option>
+                        <option value="SERVICE">Servicio</option>
+                        <option value="OTHER">Otro</option>
+                      </select>
+                      <Input
+                        value={it.description}
+                        onChange={(e) =>
+                          setExtraItems((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? { ...x, description: e.target.value }
+                                : x
+                            )
                           )
-                        )
-                      }
-                      placeholder="Ej. Crema hidratante FPS 50"
-                      className="h-9 text-xs sm:col-span-5"
-                    />
-                    <Input
-                      type="number"
-                      min={1}
-                      value={it.quantity}
-                      onChange={(e) =>
-                        setExtraItems((prev) =>
-                          prev.map((x, i) =>
-                            i === idx
-                              ? { ...x, quantity: Number(e.target.value) }
-                              : x
+                        }
+                        placeholder="Ej. Crema hidratante FPS 50"
+                        className="h-9 text-xs sm:col-span-5"
+                      />
+                      <Input
+                        type="number"
+                        min={1}
+                        value={it.quantity}
+                        onChange={(e) =>
+                          setExtraItems((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? { ...x, quantity: Number(e.target.value) }
+                                : x
+                            )
                           )
-                        )
-                      }
-                      className="h-9 text-xs sm:col-span-1"
-                    />
-                    <Input
-                      value={it.unitListPriceMajor}
-                      onChange={(e) =>
-                        setExtraItems((prev) =>
-                          prev.map((x, i) =>
-                            i === idx
-                              ? { ...x, unitListPriceMajor: e.target.value }
-                              : x
+                        }
+                        className="h-9 text-xs sm:col-span-1"
+                      />
+                      <Input
+                        value={it.unitListPriceMajor}
+                        onChange={(e) =>
+                          setExtraItems((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? { ...x, unitListPriceMajor: e.target.value }
+                                : x
+                            )
                           )
-                        )
-                      }
-                      placeholder="Precio"
-                      className="h-9 text-xs sm:col-span-2"
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="h-9 w-9 sm:col-span-1"
-                      onClick={() =>
-                        setExtraItems(extraItems.filter((_, i) => i !== idx))
-                      }
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                        }
+                        placeholder="Precio"
+                        className="h-9 text-xs sm:col-span-2"
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-9 w-9 sm:col-span-1"
+                        onClick={() =>
+                          setExtraItems(extraItems.filter((_, i) => i !== idx))
+                        }
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+
+                    {it.itemType === "PRODUCT" ? (
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {hasInventory && resaleProducts.length > 0 ? (
+                          <select
+                            value={it.productId ?? ""}
+                            onChange={(e) => {
+                              const pid = e.target.value;
+                              const prod = resaleProducts.find(
+                                (p) => p.id === pid
+                              );
+                              setExtraItems((prev) =>
+                                prev.map((x, i) =>
+                                  i === idx
+                                    ? prod
+                                      ? {
+                                          ...x,
+                                          productId: prod.id,
+                                          description: prod.name,
+                                          unitListPriceMajor: (
+                                            prod.salePriceCents / 100
+                                          ).toFixed(2),
+                                        }
+                                      : { ...x, productId: null }
+                                    : x
+                                )
+                              );
+                            }}
+                            className="h-8 rounded-md border border-input bg-card px-2 text-[11px]"
+                          >
+                            <option value="">
+                              Elegir producto de stock (descuenta 1-a-1)...
+                            </option>
+                            {resaleProducts.map((p) => (
+                              <option
+                                key={p.id}
+                                value={p.id}
+                                disabled={p.currentStock <= 0}
+                              >
+                                {p.name} · Stock: {p.currentStock} ·{" "}
+                                {formatCents(p.salePriceCents, currency)}
+                              </option>
+                            ))}
+                          </select>
+                        ) : null}
+
+                        <select
+                          value={it.professionalId ?? ""}
+                          onChange={(e) =>
+                            setExtraItems((prev) =>
+                              prev.map((x, i) =>
+                                i === idx
+                                  ? {
+                                      ...x,
+                                      professionalId: e.target.value || null,
+                                    }
+                                  : x
+                              )
+                            )
+                          }
+                          className="h-8 rounded-md border border-input bg-card px-2 text-[11px]"
+                        >
+                          <option value="">
+                            Vendido por: Recepción / Sin asignar
+                          </option>
+                          {data.professionals.map((pr) => (
+                            <option key={pr.id} value={pr.id}>
+                              Vendido por: {pr.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : null}
                   </div>
                 ))}
               </div>

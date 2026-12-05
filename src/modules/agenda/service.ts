@@ -14,6 +14,7 @@ import {
   getPackBadgesForAppointmentItems,
   notifyBillingDepositConfirmed,
   notifyBillingDepositConvertedToCredit,
+  notifyInventoryAppointmentItemCompletedInTx,
   notifyPacksAppointmentCancelledInTime,
   type ClinicalAlertBadge,
   type PackAgendaBadge,
@@ -1289,6 +1290,18 @@ export async function updateAppointmentItemStatus(params: {
       where: { id: item.id },
       data: { itemStatus: parsed.nextStatus },
     });
+
+    if (parsed.nextStatus === "COMPLETED") {
+      await notifyInventoryAppointmentItemCompletedInTx(
+        {
+          tenantId: params.tenantId,
+          appointmentItemId: item.id,
+          serviceId: item.serviceId,
+          actorUserId: params.actorUserId,
+        },
+        tx
+      );
+    }
 
     // Sincronizar estado global de la visita
     const allStatuses = item.appointment.items.map((it) =>
