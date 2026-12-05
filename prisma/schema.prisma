@@ -82,6 +82,10 @@ model Tenant {
   stockMovements            StockMovement[]
   retentionPolicy           TenantRetentionPolicy?
   retentionContactLogs      RetentionContactLog[]
+  commissionPolicy          TenantCommissionPolicy?
+  commissionRules           CommissionRule[]
+  commissionSettlements     CommissionSettlement[]
+  commissionSettlementItems CommissionSettlementItem[]
 }
 
 model User {
@@ -117,6 +121,10 @@ model User {
   createdConsentRequests      ConsentRequest[]          @relation("ConsentRequestCreator")
   createdStockMovements       StockMovement[]           @relation("StockMovementCreator")
   retentionContactLogs        RetentionContactLog[]     @relation("RetentionContactAuthor")
+  createdCommissionSettlements  CommissionSettlement[]  @relation("CommissionSettlementCreator")
+  approvedCommissionSettlements CommissionSettlement[]  @relation("CommissionSettlementApprover")
+  paidCommissionSettlements     CommissionSettlement[]  @relation("CommissionSettlementPayer")
+  voidedCommissionSettlements   CommissionSettlement[]  @relation("CommissionSettlementVoider")
 }
 
 model Session {
@@ -223,6 +231,8 @@ model Professional {
   saleItems               SaleItem[]
   soldClientPacks         ClientPack[]             @relation("PackSeller")
   performedPackSessions   PackSessionConsumption[] @relation("PackSessionPerformer")
+  commissionRules         CommissionRule[]
+  commissionSettlements   CommissionSettlement[]
 
   @@unique([tenantId, userId])
   @@index([tenantId, isActive])
@@ -337,6 +347,7 @@ model Service {
   giftCards            GiftCard[]
   serviceConsumables   ServiceConsumable[]
   retentionContactLogs RetentionContactLog[]
+  commissionRules      CommissionRule[]
 
   @@index([tenantId, isActive])
   @@index([tenantId, category])
@@ -1019,6 +1030,7 @@ model Expense {
   cashRegisterSession CashRegisterSession? @relation(fields: [cashRegisterSessionId], references: [id], onDelete: SetNull)
   createdByUser       User                 @relation("ExpenseCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
   voidedByUser        User?                @relation("ExpenseVoider", fields: [voidedByUserId], references: [id], onDelete: SetNull)
+  commissionSettlements CommissionSettlement[]
 
   @@index([tenantId, spentAt])
   @@index([tenantId, cashRegisterSessionId])
@@ -1316,3 +1328,125 @@ model RetentionContactLog {
   @@index([tenantId, clientId, campaignType, contactedAt])
   @@index([tenantId, contactedAt])
 }
+
+// ============================================================================
+// FASE 3B: COMMISSIONS (POLÍTICAS, REGLAS Y LIQUIDACIONES DE PROFESIONALES)
+// ============================================================================
+
+enum CommissionRuleScope {
+  SERVICE
+  SERVICE_WITH_EQUIPMENT
+  PRODUCT_SALE
+  PACK_SALE
+}
+
+enum CommissionSettlementStatus {
+  DRAFT
+  APPROVED
+  PAID
+  VOIDED
+}
+
+enum CommissionSourceType {
+  SINGLE_SERVICE
+  PACK_SESSION
+  PACK_SALE
+  PRODUCT_SALE
+}
+
+model TenantCommissionPolicy {
+  id                         String   @id @default(cuid())
+  tenantId                   String   @unique
+  defaultServiceBps          Int      @default(3000)
+  defaultEquipmentServiceBps Int      @default(2000)
+  defaultProductSaleBps      Int      @default(1000)
+  packSaleCommissionEnabled  Boolean  @default(true)
+  defaultPackSaleBps         Int      @default(500)
+  deductCashDiscountFromBase Boolean  @default(false)
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+model CommissionRule {
+  id               String              @id @default(cuid())
+  tenantId         String
+  professionalId   String?
+  serviceId        String?
+  scope            CommissionRuleScope
+  rateBps          Int
+  fixedAmountCents BigInt?
+  isActive         Boolean             @default(true)
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  professional Professional? @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+  service      Service?      @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, isActive, scope, professionalId, serviceId])
+}
+
+model CommissionSettlement {
+  id                      String                     @id @default(cuid())
+  tenantId                String
+  professionalId          String
+  periodStart             DateTime
+  periodEnd               DateTime
+  status                  CommissionSettlementStatus @default(DRAFT)
+  grossBaseCents          BigInt
+  commissionSubtotalCents BigInt
+  manualAdjustmentCents   BigInt                     @default(0)
+  adjustmentNotes         String?
+  totalPayableCents       BigInt
+  approvedAt              DateTime?
+  approvedByUserId        String?
+  paidAt                  DateTime?
+  paidByUserId            String?
+  paymentMethod           PaymentMethodCode?
+  expenseId               String?
+  voidedAt                DateTime?
+  voidedByUserId          String?
+  voidReason              String?
+  createdByUserId         String
+  createdAt               DateTime                   @default(now())
+  updatedAt               DateTime                   @updatedAt
+
+  tenant         Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  professional   Professional               @relation(fields: [professionalId], references: [id], onDelete: Restrict)
+  createdByUser  User                       @relation("CommissionSettlementCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  approvedByUser User?                      @relation("CommissionSettlementApprover", fields: [approvedByUserId], references: [id], onDelete: SetNull)
+  paidByUser     User?                      @relation("CommissionSettlementPayer", fields: [paidByUserId], references: [id], onDelete: SetNull)
+  voidedByUser   User?                      @relation("CommissionSettlementVoider", fields: [voidedByUserId], references: [id], onDelete: SetNull)
+  expense        Expense?                   @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  items          CommissionSettlementItem[]
+
+  @@index([tenantId, professionalId, periodStart, periodEnd])
+  @@index([tenantId, status])
+}
+
+model CommissionSettlementItem {
+  id                String               @id @default(cuid())
+  tenantId          String
+  settlementId      String
+  sourceType        CommissionSourceType
+  sourceId          String
+  occurredAt        DateTime
+  description       String
+  clientName        String?
+  usesEquipment     Boolean              @default(false)
+  baseAmountCents   BigInt
+  appliedRateBps    Int
+  appliedFixedCents BigInt?
+  ruleSummary       String
+  commissionCents   BigInt
+  createdAt         DateTime             @default(now())
+
+  tenant     Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  settlement CommissionSettlement @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, settlementId])
+  @@index([tenantId, sourceType, sourceId])
+}
+

@@ -58,11 +58,17 @@ export async function getOrCreateRetentionPolicy(
   tenantId: string,
   tx: Prisma.TransactionClient | typeof prisma = prisma
 ) {
-  return tx.tenantRetentionPolicy.upsert({
-    where: { tenantId },
-    create: { tenantId },
-    update: {},
-  });
+  try {
+    return await tx.tenantRetentionPolicy.upsert({
+      where: { tenantId },
+      create: { tenantId },
+      update: {},
+    });
+  } catch {
+    return tx.tenantRetentionPolicy.findUniqueOrThrow({
+      where: { tenantId },
+    });
+  }
 }
 
 export async function updateRetentionPolicy(params: {

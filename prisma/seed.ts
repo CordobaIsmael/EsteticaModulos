@@ -19,6 +19,7 @@ const DEMO_ENABLED_MODULES: ReadonlySet<ModuleKey> = new Set<ModuleKey>([
   "CLINICAL_RECORDS",
   "PACKS",
   "BILLING",
+  "COMMISSIONS",
   "INVENTORY",
   "RETENTION",
 ]);
@@ -964,7 +965,7 @@ async function main() {
   // ============================================================================
   // FASE 3A: INVENTORY (2 RESALE, 2 CABIN_BULK, 1 CABIN_UNIT vinculado a Dermapen)
   // ============================================================================
-  await prisma.inventoryItem.upsert({
+  const invSolar = await prisma.inventoryItem.upsert({
     where: { id: `seed_inv_solar_${demoTenant.id}` },
     create: {
       id: `seed_inv_solar_${demoTenant.id}`,
@@ -1144,10 +1145,115 @@ async function main() {
     update: {},
   });
 
+  // ============================================================================
+  // FASE 3B: COMMISSIONS (Política, 2 reglas reales y 1 venta PAID con producto vendido por Laura)
+  // ============================================================================
+  await prisma.tenantCommissionPolicy.upsert({
+    where: { tenantId: demoTenant.id },
+    create: {
+      tenantId: demoTenant.id,
+      defaultServiceBps: 3000,
+      defaultEquipmentServiceBps: 2000,
+      defaultProductSaleBps: 1000,
+      packSaleCommissionEnabled: true,
+      defaultPackSaleBps: 500,
+      deductCashDiscountFromBase: false,
+    },
+    update: {},
+  });
+
+  await prisma.commissionRule.upsert({
+    where: { id: `seed_comm_rule_laser_${demoTenant.id}` },
+    create: {
+      id: `seed_comm_rule_laser_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      professionalId: null,
+      serviceId: svcLaser.id,
+      scope: "SERVICE_WITH_EQUIPMENT",
+      rateBps: 1500, // 15% global en Depilación Láser
+      isActive: true,
+    },
+    update: {},
+  });
+
+  await prisma.commissionRule.upsert({
+    where: { id: `seed_comm_rule_sofi_cejas_${demoTenant.id}` },
+    create: {
+      id: `seed_comm_rule_sofi_cejas_${demoTenant.id}`,
+      tenantId: demoTenant.id,
+      professionalId: profSofi.id,
+      serviceId: svcPerfilado.id,
+      scope: "SERVICE",
+      rateBps: 3500, // 35% para Sofi en Perfilado de cejas
+      isActive: true,
+    },
+    update: {},
+  });
+
+  const demoProductSaleId = `seed_sale_product_laura_${demoTenant.id}`;
+  const existingProductSale = await prisma.sale.findUnique({
+    where: { id: demoProductSaleId },
+    select: { id: true },
+  });
+
+  if (!existingProductSale) {
+    const productPrice = invSolar.salePriceCents ?? 2800000n;
+    await prisma.sale.create({
+      data: {
+        id: demoProductSaleId,
+        tenantId: demoTenant.id,
+        clientId: clientCamila.id,
+        status: "PAID",
+        listSubtotalCents: productPrice,
+        manualDiscountCents: 0n,
+        netSubtotalCents: productPrice,
+        appliedDepositCents: 0n,
+        totalPaidAppliedCents: productPrice,
+        totalCollectedCents: productPrice,
+        balanceDueCents: 0n,
+        notes: "Venta demo producto reventa recomendada por Laura.",
+        createdByUserId: receptionist.id,
+        items: {
+          create: [
+            {
+              id: `seed_sale_item_product_laura_${demoTenant.id}`,
+              tenantId: demoTenant.id,
+              itemType: "PRODUCT",
+              productId: invSolar.id,
+              professionalId: profLaura.id,
+              description: invSolar.name,
+              quantity: 1,
+              unitListPriceCents: productPrice,
+              discountCents: 0n,
+              netTotalCents: productPrice,
+            },
+          ],
+        },
+        payments: {
+          create: [
+            {
+              id: `seed_payment_product_laura_${demoTenant.id}`,
+              tenantId: demoTenant.id,
+              cashRegisterSessionId: openCashSession.id,
+              kind: "SALE_PAYMENT",
+              paymentMethod: "TRANSFER",
+              appliedToDebtCents: productPrice,
+              adjustmentBps: 0,
+              adjustmentCents: 0n,
+              collectedAmountCents: productPrice,
+              reference: "DEMO-TRF-001",
+              recordedByUserId: receptionist.id,
+            },
+          ],
+        },
+      },
+    });
+  }
+
   const existingSeedAudit = await prisma.auditLog.findFirst({
     where: {
       tenantId: demoTenant.id,
-      action: "SEED_FASE3A_INITIALIZED",
+      action: "SEED_FASE3B_INITIALIZED",
       entity: "Tenant",
       entityId: demoTenant.id,
     },
@@ -1159,10 +1265,11 @@ async function main() {
       data: {
         tenantId: demoTenant.id,
         userId: superAdmin.id,
-        action: "SEED_FASE3A_INITIALIZED",
+        action: "SEED_FASE3B_INITIALIZED",
         entity: "Tenant",
         entityId: demoTenant.id,
         metadata: {
+          enabledModulesCount: DEMO_ENABLED_MODULES.size,
           laserEventDate: laserDateKey,
           chainedDemoDate: demoVisitDateKey,
           clinicalDemoClient: clientCamila.id,
@@ -1170,12 +1277,13 @@ async function main() {
           martinaPackId: martinaPack.id,
           demoGiftCardCode: "GIFT-DEMO-2026",
           inactiveDemoClient: clientValentina.id,
+          demoProductSaleId,
         },
       },
     });
   }
 
-  console.log("Seed idempotente (Fase 0 + Fase 1A + Fase 1B + Fase 1C + Fase 2 + Fase 3A) completado:");
+  console.log("Seed idempotente (Fase 0 + 1A + 1B + 1C + 2 + 3A + 3B · 9/9 módulos) completado:");
   console.log(`  - SUPER_ADMIN:  ${superAdmin.email}`);
   console.log(`  - OWNER:        ${demoOwner.email} (${demoOwner.name}, vinculada a Professional)`);
   console.log(`  - RECEPTIONIST: ${receptionist.email}`);
@@ -1183,10 +1291,11 @@ async function main() {
   console.log(`  - Jornada Láser (Externa + Láser Soprano): ${laserDateKey}`);
   console.log(`  - Visita encadenada demo: ${demoVisitDateKey} 10:00–11:20`);
   console.log("  - Ficha Clínica demo: Camila (2 alertas rojas + revisión vencida + evolución previa), Martina (consentimiento vigente)");
-  console.log("  - Caja demo: ABIERTA con $20.000 cambio inicial, medios (-10% Efectivo, +15% Crédito) y 1 gasto chico ($4.500)");
+  console.log("  - Caja demo: ABIERTA con $20.000 cambio inicial, medios (-10% Efectivo, +15% Crédito), 1 venta producto ($28.000) y 1 gasto chico ($4.500)");
   console.log("  - Packs & Gift Cards demo: 2 plantillas, Pack Martina (1/6 usada, 5 disp.), Gift Card GIFT-DEMO-2026 ($25.000), 2 plantillas de consentimiento digital");
   console.log("  - Stock demo: 2 RESALE (1 en alerta), 2 CABIN_BULK (1 en alerta), 1 CABIN_UNIT (Cartucho Dermapen vinculado a Dermapen)");
   console.log(`  - Retención demo: Valentina inactiva hace 45d (${inactiveDateKey}, Limpieza facial) + Martina cumple en 3 días (${birthdayIn3Key})`);
+  console.log("  - Comisiones demo: política 30%/20%/10%/5% + 2 reglas (Láser 15% global, Sofi Perfilado 35%) + venta producto Laura ($28.000)");
 }
 
 main()
